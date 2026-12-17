@@ -3,7 +3,7 @@
 <p align="center">面向小内存 Linux VPS 的 sing-box 部署脚本，支持六种协议、双栈出口和 BBR + FQ。</p>
 
 <p align="center">
-  <a href="./install.sh">脚本 v0.4.1</a> ·
+  <a href="./install.sh">脚本 v0.4.2</a> ·
   <a href="https://github.com/SagerNet/sing-box/releases/tag/v1.14.9">sing-box v1.14.9</a> ·
   <a href="https://github.com/xixiwaiv5/pepino-fq/actions/workflows/check.yml">Linux 测试</a>
 </p>
@@ -25,7 +25,9 @@
 code=$(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.github.com/repos/xixiwaiv5/pepino-fq/contents/install.sh) && bash -c "$code"
 ```
 
-**安装后输入 `sb` 打开菜单。** 如果系统已有同名命令，请用 `pepino-fq`。再次执行上方命令可更新管理脚本，保留已有节点、端口和密码。
+**安装后输入 `sb` 打开菜单。** 如果系统已有同名命令，请用 `pepino-fq`。以后选择 `12) 更新脚本`，即可从 GitHub 的 `main` 分支更新管理脚本并打开新版菜单。更新会保留节点、端口和密码，不更换 sing-box 内核，也不重启服务。
+
+> **v0.4.0 和 v0.4.1 的第 12 项会直接卸载。** 请先执行上方命令升级，确认菜单显示 `12) 更新脚本` 后再使用。
 
 <details>
 <summary>支持的系统、CPU 架构与备用安装命令</summary>
@@ -36,10 +38,10 @@ code=$(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.githu
 | OpenRC | Alpine，精简系统先执行 `apk add bash curl ca-certificates` |
 | CPU | amd64、arm64、armv7、armv6、386、riscv64 |
 
-脚本会补装缺少的依赖，下载对应架构的 sing-box 并校验 SHA-256。遇到 GitHub API 限流或下载缓存时，可使用固定版本 **v0.4.1**。
+脚本会补装缺少的依赖，下载对应架构的 sing-box 并校验 SHA-256。遇到 GitHub API 限流或下载缓存时，可使用固定版本 **v0.4.2**。
 
 ```bash
-code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/04fbbd18dedd7a361dab2a64164f3ce461e981af/install.sh) && bash -c "$code"
+code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/1b591c7aa8a6e0272c89946ea03b222f0bf14f6a/install.sh) && bash -c "$code"
 ```
 
 </details>
@@ -90,7 +92,8 @@ code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/04fbbd18
 | 9 | 服务设置 | `1` 启动 · `2` 停止 · `3` 重启 · `4` 查看状态、版本和配置路径 |
 | 10 | 常用脚本 | `1` [NQ](https://run.NodeQuality.com) · `2` [TQ](https://raw.githubusercontent.com/ibsgss/TcpQuality/main/runTcpQuality.sh) · `3` [融合怪](https://gitlab.com/spiritysdx/za/-/raw/main/ecs.sh) |
 | 11 | [高级设置](#高级设置) | 管理 HTTP 订阅、中转、SOCKS5 等 |
-| 12 | **卸载** | **立即删除配置、密钥、服务和程序，无二次确认** |
+| 12 | [更新脚本](#安装与更新) | 仅更新管理脚本。已是最新版时保留当前文件 |
+| 13 | **卸载** | **立即删除配置、密钥、服务和程序，无二次确认** |
 | 0 | 返回或退出 | 子菜单返回上一级，主菜单退出 |
 
 菜单 `10` 选定项目后会退出面板，以 root 运行第三方脚本。测速可能消耗大量流量。
