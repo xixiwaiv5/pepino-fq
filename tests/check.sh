@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# shellcheck source=install.sh
+source ./install.sh
+DIR=$(mktemp -d .tmp-check.XXXXXX)
+trap 'rm -rf -- "$DIR"' EXIT
+CFG=$DIR/config.json
+GAI=$DIR/gai.conf
+SYS=$DIR/sysctl.d/pepino.conf
+BIN=sing-box
+if [[ ${1:-} == --download ]]; then
+    BIN=$DIR/bin/sing-box
+    download_core
+    mv "$BIN.new" "$BIN"
+fi
+if [[ $OSTYPE == msys* ]]; then
+    jq() { command jq -b "$@"; }
+fi
+"$BIN" version
+ss() { :; }
+ip() { :; }
+svc() { return 0; }
+V4=192.0.2.8 V6=2001:db8::a
+
+valid_ip 4 "$V4"
+valid_ip 6 "$V6"
+valid_ip 6 1:2:3:4:5:6:7:8
+for bad in 1.1.1.999 08.1.1.0 1.2.3 0:0:0:0:0:0:0:0:0 'a::b::c' '2001:::a' '<html>' 'a/b' ''; do
+    if valid_ip 4 "$bad" || valid_ip 6 "$bad"; then exit 1; fi
+done
+for bad in 0 01 65536 1a '-2' '1+1'; do if valid_port "$bad"; then exit 1; fi; done
+valid_port 65535
+choose_host <<< '6'
+[[ $HOST == "$V6" ]]
+configure <<< $'\n2\n1\n\n11001\n11001\n11002\n11003\n11004\n11005'
+mv "$DIR/next.json" "$CFG"
+"$BIN" check -c "$CFG"
+jq -e '[.inbounds[].listen_port]==[11001,11002,11003,11004,11005]' "$CFG"
+for mode in prefer_ipv4 prefer_ipv6 ipv4_only ipv6_only ''; do
+    policy "$mode" < "$CFG" > "$DIR/test.json"
+    "$BIN" check -c "$DIR/test.json"
+    jq -e --arg s "$mode" '
+        (.outbounds[0].domain_resolver.strategy // "")==$s and
+        ([.route.rules[].ip_version] == (if $s=="ipv4_only" then [6] elif $s=="ipv6_only" then [4] else [] end))
+    ' "$DIR/test.json"
+    mv "$DIR/test.json" "$CFG"
+done
+set_host "$V6"
+[[ $(grep -Fc "@[$V6]:" "$DIR/nodes.txt") == 5 ]]
+base64 -d < "$DIR/sub.txt" | cmp - "$DIR/nodes.txt"
+set_host "$V4"
+[[ $(grep -Fc "@$V4:" "$DIR/nodes.txt") == 5 ]]
+make_relay
+bash -n "$DIR/relay.sh"
+awk '/^PEPINO_RELAY=/{sub(/^PEPINO_RELAY=/,"",$1);print $1}' "$DIR/relay.sh" | base64 -d > "$DIR/relay.json"
+configure <<< $'\n22222'
+"$BIN" check -c "$DIR/next.json"
+jq -e '.route.final=="relay" and .outbounds[0].server_port==11001' "$DIR/next.json"
+rm "$DIR/relay.json"
+
+restart_checked() { return 0; }
+change_port <<< $'1\n34567'
+grep -Fq "@$V4:34567" "$DIR/nodes.txt"
+cp "$CFG" "$DIR/before"
+restart_checked() { cmp -s "$CFG" "$DIR/before"; }
+policy ipv6_only < "$CFG" > "$DIR/next.json"
+if apply_config; then exit 1; fi
+cmp "$CFG" "$DIR/before"
+echo '模拟服务启动失败，已验证回退。'
+
+echo '# keep me' > "$GAI"
+set_system 6
+[[ $(system_family) == 6 ]]
+set_system 4
+[[ $(system_family) == 4 && $(grep -c 'pepino-fq begin' "$GAI") == 1 ]]
+set_system 0
+[[ $(<"$GAI") == '# keep me' ]]
+echo 'precedence ::/0 37' >> "$GAI"
+if set_system 4; then exit 1; fi
+grep -Fxq 'precedence ::/0 37' "$GAI"
+
+modprobe() { :; }
+mock_queue=fq_codel; mock_cc=cubic
+sysctl() {
+    case $* in
+        "-n $QDISC") echo "$mock_queue" ;;
+        "-n $CC") echo "$mock_cc" ;;
+        '-n net.ipv4.tcp_available_congestion_control') echo 'reno cubic bbr' ;;
+        "-q -w $QDISC="*) mock_queue=${3#*=} ;;
+        "-q -w $CC="*) mock_cc=${3#*=} ;;
+        *) return 1 ;;
+    esac
+}
+enable_bbr
+enable_bbr
+[[ $mock_queue == fq && $mock_cc == bbr && -s $SYS ]]
+restore_bbr
+[[ $mock_queue == fq_codel && $mock_cc == cubic && ! -e $SYS ]]
+policy prefer_ipv6 < "$CFG" > "$DIR/test.json"
+mv "$DIR/test.json" "$CFG"
+dashboard > "$DIR/status"
+grep -q '34567' "$DIR/status"
+grep -q 'cubic' "$DIR/status"
+[[ $(grep -E '^  IPv' "$DIR/status" | head -1) == *"$V6"* ]]
+subscription_server
+python3 -m py_compile "$DIR/serve.py"
+echo '检查通过。'

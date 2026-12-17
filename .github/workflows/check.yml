@@ -1,0 +1,14 @@
+name: Test installer
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash -n install.sh && shellcheck -x -S warning install.sh tests/check.sh
+      - run: bash tests/check.sh --download

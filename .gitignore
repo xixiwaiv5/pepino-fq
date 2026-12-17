@@ -1,0 +1,9 @@
+.tmp-*/
+*.pem
+*.key
+*.bak
+*.tgz
+config.json
+nodes.txt
+sub.txt
+relay.sh

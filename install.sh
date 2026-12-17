@@ -1,0 +1,811 @@
+#!/usr/bin/env bash
+# pepino-fq · https://github.com/xixiwaiv5/pepino-fq
+set -euo pipefail
+umask 077
+
+DIR=/etc/pepino-fq
+CFG=$DIR/config.json
+BIN=/usr/local/lib/pepino-fq/sing-box
+CLI=/usr/local/bin/pepino-fq
+GAI=/etc/gai.conf
+SYS=/etc/sysctl.d/99-zz-pepino-fq.conf
+CC=net.ipv4.tcp_congestion_control
+QDISC=net.core.default_qdisc
+SERVICE=pepino-fq
+SUB=pepino-fq-sub
+VERSION=1.14.9
+V4='' V6=''
+names=('' Shadowsocks Hysteria2 TUIC 'VLESS Reality' 'AnyTLS Reality')
+types=('' shadowsocks hysteria2 tuic vless anytls)
+
+fail() { printf '错误 · %s\n' "$*" >&2; return 1; }
+ask() { printf '%s' "$1" >&2; IFS= read -r REPLY; }
+confirm() { ask "$1 [y/N] " && [[ $REPLY == [yY] ]]; }
+
+packages() {
+    if command -v apk >/dev/null; then
+        apk add --no-cache "$@"
+    elif command -v apt-get >/dev/null; then
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@"
+    elif command -v dnf >/dev/null; then
+        dnf install -y "$@"
+    else
+        fail "需要 apk、apt-get 或 dnf。"
+    fi
+}
+
+dependencies() {
+    local deps=(ca-certificates jq openssl tar gzip)
+    command -v curl >/dev/null || deps+=(curl)
+    if command -v apk >/dev/null; then
+        deps+=(iproute2 procps-ng)
+    elif command -v apt-get >/dev/null; then
+        deps+=(iproute2 procps)
+    else
+        deps+=(iproute procps-ng)
+    fi
+    packages "${deps[@]}"
+}
+
+download_core() {
+    local arch hash file tmp
+    case $(uname -m) in
+        x86_64) arch=amd64; hash=24cadd90f6907ea0c5786a7dd61a3bfc1aa6b6fd0c4455fcf8737b57f6018f33 ;;
+        aarch64|arm64) arch=arm64; hash=4b5430e10694163a03abe0781213a4e1d9120394c21b65edcd6337d1b3a0d505 ;;
+        armv7*) arch=armv7; hash=10c9e594182f92185281fd7c860d50541ccbff7c2b95bfb141e7c006ab8a3cba ;;
+        armv6*) arch=armv6; hash=3328a6a92a3b9a35f94a39977b688561070958a7666cfb44c9b7be55767f486d ;;
+        i?86) arch=386; hash=b398d04fd8a63041278f01994c86394a2daf5f66cdabfded2887ea25a01e74ad ;;
+        riscv64) arch=riscv64; hash=57866ecbc89e555e373bed8cdac946c98f5b0cd5662a94a46fa62899535c31a1 ;;
+        *) fail "当前 CPU 架构暂未支持"; return 1 ;;
+    esac
+    file=sing-box-$VERSION-linux-$arch
+    tmp=$(mktemp -d "$DIR/core.XXXXXX")
+    printf '下载 sing-box %s (%s) 并校验 SHA-256\n' "$VERSION" "$arch"
+    curl -fLsS --retry 3 --proto '=https' --proto-redir '=https' \
+        "https://github.com/SagerNet/sing-box/releases/download/v$VERSION/$file.tar.gz" -o "$tmp/core.tgz"
+    printf '%s  %s\n' "$hash" "$tmp/core.tgz" | sha256sum -c -
+    tar -xzf "$tmp/core.tgz" -C "$tmp" "$file/sing-box"
+    mkdir -p "${BIN%/*}"
+    install -m 755 "$tmp/$file/sing-box" "$BIN.new"
+    rm -rf -- "$tmp"
+}
+
+# 只接受普通十进制 IPv4 和无作用域的 IPv6。拒绝外部查询返回的 HTML 等内容。
+valid_ip() {
+    local addr=$2 part rest
+    local -a parts
+    if [[ $1 == 4 ]]; then
+        [[ $addr =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+        IFS=. read -ra parts <<< "$addr"
+        for part in "${parts[@]}"; do
+            [[ $part == 0 || $part != 0* ]] && ((10#$part < 256)) || return 1
+        done
+    else
+        [[ $addr =~ ^[a-fA-F0-9:]+$ && $addr != *:::* ]] || return 1
+        [[ $addr != :* || $addr == ::* ]] && [[ $addr != *: || $addr == *:: ]] || return 1
+        rest=${addr/::/ }
+        [[ $rest != *::* ]] || return 1
+        rest=${addr//:/ }
+        read -ra parts <<< "$rest"
+        for part in "${parts[@]}"; do ((${#part} <= 4)) || return 1; done
+        if [[ $addr == *::* ]]; then ((${#parts[@]} < 8)); else ((${#parts[@]} == 8)); fi
+    fi
+}
+
+valid_domain() {
+    local label
+    local -a labels
+    [[ $1 =~ ^[a-zA-Z0-9.-]+\.[a-zA-Z][a-zA-Z0-9-]*$ && $1 != *..* && ${#1} -le 253 ]] || return 1
+    IFS=. read -ra labels <<< "$1"
+    for label in "${labels[@]}"; do
+        [[ $label != -* && $label != *- && ${#label} -le 63 ]] || return 1
+    done
+}
+
+public_ip() {
+    local url addr
+    for url in https://api64.ipify.org https://icanhazip.com; do
+        addr=$(curl --noproxy '*' "-$1" -fsS --max-time 4 --max-filesize 100 "$url" 2>/dev/null) || continue
+        addr=${addr//$'\r'/}
+        if valid_ip "$1" "$addr"; then echo "$addr"; return; fi
+    done
+    return 0
+}
+
+refresh_ips() {
+    local tmp
+    tmp=$(mktemp -d "$DIR/ip.XXXXXX")
+    public_ip 4 > "$tmp/4" & local p4=$!
+    public_ip 6 > "$tmp/6" & local p6=$!
+    wait "$p4"; wait "$p6"
+    V4=$(<"$tmp/4"); V6=$(<"$tmp/6")
+    rm -rf -- "$tmp"
+}
+
+choose_host() {
+    local family addr
+    printf '公网 IPv4  %s\n公网 IPv6  %s\n' "${V4:-未探测到}" "${V6:-未探测到}" >&2
+    while :; do
+        ask "订阅和节点地址  4) IPv4  6) IPv6  3) 手动 IP 或域名 [自动] "
+        family=$REPLY
+        if [[ -z $family ]]; then
+            if [[ $V4 ]]; then family=4; elif [[ $V6 ]]; then family=6; else family=3; fi
+        fi
+        case $family in
+            4) addr=$V4 ;;
+            6) addr=$V6 ;;
+            3) ask '输入可从客户端访问的地址（不含端口） '; addr=$REPLY ;;
+            *) continue ;;
+        esac
+        if [[ ! $addr ]]; then ask "请输入公网 IPv$family 地址 "; addr=$REPLY; fi
+        addr=${addr#\[}; addr=${addr%\]}
+        if [[ $family == 3 ]]; then
+            valid_domain "$addr" || valid_ip 4 "$addr" || valid_ip 6 "$addr" || continue
+        else
+            valid_ip "$family" "$addr" || continue
+        fi
+        HOST=$addr
+        break
+    done
+}
+
+choose_strategy() {
+    ask '代理出口  1) IPv4 优先  2) IPv6 优先  3) 仅 IPv4  4) 仅 IPv6  0) 默认 [0] '
+    case $REPLY in
+        1) STRATEGY=prefer_ipv4 ;; 2) STRATEGY=prefer_ipv6 ;;
+        3) STRATEGY=ipv4_only ;; 4) STRATEGY=ipv6_only ;;
+        0|'') STRATEGY='' ;;
+        *) fail "无效选择"; return 1 ;;
+    esac
+    if [[ $STRATEGY == *4* && ! $V4 || $STRATEGY == *6* && ! $V6 ]]; then
+        confirm '未探测到所选地址族，代理可能无法联网。继续？' || return 1
+    fi
+}
+
+# 显式 IP 目标不会经过 DNS，因此仅单栈模式还要拒绝另一族的字面地址。
+policy() {
+    jq --arg s "$1" '
+        .outbounds |= map(if .tag == "direct" and .type == "direct" then
+            .domain_resolver = ({server:"local"} + (if $s=="" then {} else {strategy:$s} end))
+            else . end) |
+        .route.rules = (
+            (if $s=="ipv4_only" then [{ip_version:6,action:"reject"}]
+             elif $s=="ipv6_only" then [{ip_version:4,action:"reject"}]
+             else [] end) +
+            [.route.rules[]? | select((.action=="reject" and has("ip_version") and length==2) | not)]
+        )'
+}
+
+valid_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 )); }
+
+choose_port() {
+    local label=$1 taken=$2 busy
+    busy=$(ss -H -lntu | awk '{sub(/^.*:/,"",$5);print $5}' | tr '\n' ' ')
+    while :; do
+        ask "$label 端口 [回车随机] "
+        PORT=$REPLY
+        if [[ ! $PORT ]]; then
+            while :; do
+                PORT=$((10000 + RANDOM))
+                [[ " $taken $busy " != *" $PORT "* ]] && break
+            done
+        fi
+        if valid_port "$PORT" && [[ " $taken $busy " != *" $PORT "* ]]; then return; fi
+        echo '端口无效或已占用，请重新选择。' >&2
+    done
+}
+
+make_tls() {
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -sha256 -nodes -days 1825 \
+        -subj '/CN=www.bing.com' -addext 'subjectAltName=DNS:www.bing.com' \
+        -keyout "$DIR/key.pem" -out "$DIR/cert.pem"
+}
+
+make_reality() {
+    local keys private pub
+    keys=$("$BIN" generate reality-keypair)
+    private=$(awk '/^PrivateKey:/{print $2}' <<< "$keys")
+    pub=$(awk '/^PublicKey:/{print $2}' <<< "$keys")
+    [[ ${#private} == 43 && ${#pub} == 43 ]] || { fail 'Reality 密钥生成失败'; return 1; }
+    printf '%s\n' "$pub" > "$DIR/public.key"
+    jq -n --arg key "$private" --arg sid "$(openssl rand -hex 8)" --arg sni "$1" '
+        {enabled:true,server_name:$sni,reality:{enabled:true,handshake:{server:$sni,server_port:443},
+          private_key:$key,short_id:[$sid]}}' > "$DIR/reality.json"
+}
+
+inbound() {
+    local type=$1 port=$2 method=$3 pass uuid tls=null listen='::'
+    if [[ ! -e /proc/net/if_inet6 ]]; then listen=0.0.0.0; fi
+    pass=$(openssl rand -hex 16)
+    uuid=$("$BIN" generate uuid)
+    case $type in
+        shadowsocks) if [[ $method == 2022-* ]]; then pass=$(openssl rand -base64 16); fi ;;
+        hysteria2|tuic)
+            tls=$(jq -n --arg dir "$DIR" '{enabled:true,alpn:["h3"],
+                certificate_path:($dir+"/cert.pem"),key_path:($dir+"/key.pem")}') ;;
+        vless|anytls) tls=$(<"$DIR/reality.json") ;;
+    esac
+    jq -n --arg type "$type" --arg ip "$listen" --argjson port "$port" --arg method "$method" \
+        --arg pass "$pass" --arg uuid "$uuid" --argjson tls "$tls" '
+        {type:$type,tag:($type+"-in"),listen:$ip,listen_port:$port} +
+        (if $type=="shadowsocks" then {method:$method,password:$pass}
+         elif $type=="hysteria2" then {users:[{password:$pass}],tls:$tls}
+         elif $type=="tuic" then {users:[{uuid:$uuid,password:$pass}],congestion_control:"bbr",tls:$tls}
+         elif $type=="vless" then {users:[{uuid:$uuid,flow:"xtls-rprx-vision"}],tls:$tls}
+         elif $type=="anytls" then {users:[{name:"pepino",password:$pass}],tls:$tls}
+         else error("未知协议") end)'
+}
+
+base_config() {
+    jq -s '{log:{level:"warn"},dns:{servers:[{type:"local",tag:"local"}]},
+        inbounds:.,outbounds:[{type:"direct",tag:"direct",domain_resolver:{server:"local"}}],
+        route:{final:"direct",rules:[]}}'
+}
+
+configure() {
+    local selected id taken='' method=2022-blake3-aes-128-gcm sni
+    local -a ids
+    if [[ -f $DIR/relay.json ]]; then
+        selected='4'
+        STRATEGY=''
+    else
+        echo '1) Shadowsocks  2) Hysteria2  3) TUIC  4) VLESS Reality  5) AnyTLS Reality'
+        ask '输入协议编号，用空格分隔 [1 2 3 4 5] '
+        selected=${REPLY:-1 2 3 4 5}
+        [[ $selected =~ ^[1-5]([[:space:]]+[1-5])*$ ]] || fail "无效的协议选择"
+        choose_strategy
+    fi
+    read -ra ids <<< "$selected"
+    if [[ $selected == *1* ]]; then
+        ask 'SS 加密  1) 2022-blake3-aes-128-gcm  2) aes-128-gcm [1] '
+        case $REPLY in 2) method=aes-128-gcm ;; 1|'') ;; *) fail "无效加密方式" ;; esac
+    fi
+    if [[ $selected == *4* || $selected == *5* ]]; then
+        ask 'Reality 握手域名 [addons.mozilla.org] '
+        sni=${REPLY:-addons.mozilla.org}
+        valid_domain "$sni" || fail '域名无效'
+        make_reality "$sni"
+    fi
+    if [[ $selected == *2* || $selected == *3* ]]; then make_tls; fi
+    : > "$DIR/inbounds.tmp"
+    local seen=''
+    for id in "${ids[@]}"; do
+        [[ $seen != *"$id"* ]] || continue
+        choose_port "${names[id]}" "$taken"
+        inbound "${types[id]}" "$PORT" "$method" >> "$DIR/inbounds.tmp"
+        taken+=" $PORT"; seen+="$id"
+    done
+    base_config < "$DIR/inbounds.tmp" | policy "$STRATEGY" > "$DIR/next.json"
+    rm -f "$DIR/inbounds.tmp" "$DIR/reality.json"
+    if [[ -f $DIR/relay.json ]]; then
+        jq --slurpfile relay "$DIR/relay.json" '.outbounds=$relay | .route.final="relay"' \
+            "$DIR/next.json" > "$DIR/result.json"
+        mv "$DIR/result.json" "$DIR/next.json"
+    fi
+}
+
+uri_host() {
+    if [[ $1 == *:* ]]; then printf '[%s]' "$1"; else printf '%s' "$1"; fi
+}
+
+links() {
+    local host pub=''
+    host=$(uri_host "$2")
+    if [[ -f $DIR/public.key ]]; then pub=$(<"$DIR/public.key"); fi
+    jq -er --arg host "$host" --arg pub "$pub" '
+        .inbounds[] |
+        ($host+":"+(.listen_port|tostring)) as $to |
+        .users[0] as $user |
+        ("security=reality&sni="+(.tls.server_name // "" | @uri)+"&fp=chrome&pbk="+$pub+
+            "&sid="+(.tls.reality.short_id[0] // "")) as $reality |
+        if .type=="shadowsocks" then
+            "ss://"+((.method+":"+.password)|@base64|gsub("\\+";"-")|gsub("/";"_")|sub("=+$";""))+"@"+$to+"#pepino-ss"
+        elif .type=="hysteria2" then
+            "hysteria2://"+($user.password|@uri)+"@"+$to+"/?sni=www.bing.com&alpn=h3&insecure=1#pepino-hy2"
+        elif .type=="tuic" then
+            "tuic://"+$user.uuid+":"+($user.password|@uri)+"@"+$to+"/?sni=www.bing.com&alpn=h3&congestion_control=bbr&insecure=1#pepino-tuic"
+        elif .type=="vless" then
+            "vless://"+$user.uuid+"@"+$to+"?type=tcp&encryption=none&flow=xtls-rprx-vision&"+$reality+"#pepino-vless"
+        elif .type=="anytls" then
+            "anytls://"+($user.password|@uri)+"@"+$to+"/?"+$reality+"#pepino-anytls"
+        else error("不支持生成该协议链接") end' "$1"
+}
+
+stage_links() {
+    links "$1" "$2" > "$DIR/nodes.new" || return 1
+    base64 < "$DIR/nodes.new" | tr -d '\r\n' > "$DIR/sub.new" || return 1
+}
+
+publish_links() {
+    mv -f "$DIR/nodes.new" "$DIR/nodes.txt" && mv -f "$DIR/sub.new" "$DIR/sub.txt"
+}
+
+set_host() {
+    stage_links "$CFG" "$1" || return 1
+    printf '%s\n' "$1" > "$DIR/host.new" && mv "$DIR/host.new" "$DIR/host" && publish_links
+}
+
+show_links() {
+    cat "$DIR/nodes.txt"
+    echo "Base64 订阅文件  $DIR/sub.txt"
+    if [[ -s $DIR/sub.port ]]; then
+        printf 'HTTP 订阅  http://%s:%s/%s\n' "$(uri_host "$(<"$DIR/host")")" "$(<"$DIR/sub.port")" "$(<"$DIR/token")"
+    fi
+}
+
+svc() {
+    local action=$1 name=${2:-$SERVICE}
+    if [[ $INIT == openrc ]]; then
+        case $action in
+            enable) rc-update add "$name" default ;;
+            disable) rc-update del "$name" default ;;
+            active) rc-service "$name" status >/dev/null 2>&1 ;;
+            *) rc-service "$name" "$action" ;;
+        esac
+    else
+        case $action in
+            active) systemctl is-active --quiet "$name" ;;
+            *) systemctl --no-pager "$action" "$name" ;;
+        esac
+    fi
+}
+
+write_service() {
+    local name=$1 cmd=$2 args=$3
+    if [[ $INIT == openrc ]]; then
+        cat > "/etc/init.d/$name" <<EOF
+#!/sbin/openrc-run
+command="$cmd"
+command_args="$args"
+supervisor="supervise-daemon"
+supervise_daemon_args="--respawn-delay 5"
+depend() { need net; }
+EOF
+        chmod 755 "/etc/init.d/$name"
+    else
+        cat > "/etc/systemd/system/$name.service" <<EOF
+[Unit]
+Description=$name
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=$cmd $args
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+        chmod 644 "/etc/systemd/system/$name.service"
+        systemctl daemon-reload
+    fi
+    svc enable "$name"
+}
+
+remove_service() {
+    local name=$1
+    svc stop "$name" || return 1
+    svc disable "$name" || return 1
+    if [[ $INIT == openrc ]]; then
+        rm -f "/etc/init.d/$name"
+    else
+        rm -f "/etc/systemd/system/$name.service"
+        systemctl daemon-reload
+    fi
+}
+
+restart_checked() {
+    svc restart "${1:-$SERVICE}" || return 1
+    sleep 2
+    svc active "${1:-$SERVICE}"
+}
+
+# 先验证配置和订阅。新服务未能运行时继续使用上一份配置及其链接。
+apply_config() {
+    local next=$DIR/next.json
+    "$BIN" check -c "$next" || return 1
+    stage_links "$next" "$(<"$DIR/host")" || return 1
+    cp "$CFG" "$CFG.bak" && mv "$next" "$CFG" || return 1
+    if ! restart_checked; then
+        mv "$CFG.bak" "$CFG" || return 1
+        restart_checked || echo '原配置恢复后仍无法启动，请查看日志。' >&2
+        fail "新配置启动失败，已还原配置。"
+        return 1
+    fi
+    publish_links
+}
+
+# 仅按完整随机路径返回一个文件。不提供目录、文件浏览和访问日志。
+subscription_server() {
+    cat > "$DIR/serve.py" <<'PY'
+import hmac
+import socket
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+root = Path(__file__).parent
+token = "/" + (root / "token").read_text().strip()
+port = int((root / "sub.port").read_text())
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 5
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if not hmac.compare_digest(self.path.encode(), token.encode()):
+            self.send_error(404)
+            return
+        data = (root / "sub.txt").read_bytes()
+        self.send_response(200)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+class DualServer(HTTPServer):
+    address_family = socket.AF_INET6
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        super().server_bind()
+
+try:
+    server = DualServer(("::", port), Handler)
+except OSError as exc:
+    if exc.errno in (98, 13):
+        raise
+    server = HTTPServer(("0.0.0.0", port), Handler)
+server.serve_forever()
+PY
+}
+
+toggle_subscription() {
+    if [[ -s $DIR/sub.port ]]; then
+        confirm '关闭订阅服务并废弃旧地址？' || return 0
+        remove_service "$SUB"
+        rm -f "$DIR/sub.port" "$DIR/token" "$DIR/serve.py"
+        return
+    fi
+    echo 'HTTP 会明文传输订阅密钥和节点密码，监听所有可用地址。请限制来源或用 HTTPS 反代。'
+    confirm '确定开放 HTTP 订阅？' || return 0
+    if ! command -v python3 >/dev/null; then packages python3; fi
+    choose_port 'HTTP 订阅' "$(jq -r '[.inbounds[].listen_port]|join(" ")' "$CFG")"
+    echo "$PORT" > "$DIR/sub.port"
+    openssl rand -hex 24 > "$DIR/token"
+    subscription_server
+    write_service "$SUB" "$(command -v python3)" "-I -B $DIR/serve.py"
+    if ! restart_checked "$SUB"; then
+        remove_service "$SUB"
+        rm -f "$DIR/sub.port" "$DIR/token"
+        fail "订阅服务启动失败"
+        return 1
+    fi
+    show_links
+}
+
+system_family() {
+    if [[ -r $GAI ]]; then
+        awk '/^# pepino-fq begin [46]$/{print $4; exit}' "$GAI"
+    fi
+}
+
+set_system() {
+    local family=$1 tmp source=/dev/null
+    [[ $family == 0 || $family == 4 || $family == 6 ]] || return 1
+    [[ ! -L $GAI ]] || { fail "gai.conf 是软链接，请手动管理"; return 1; }
+    if [[ -f $GAI ]]; then source=$GAI; fi
+    tmp=$(mktemp "$GAI.XXXXXX")
+    awk '
+        /^# pepino-fq begin [46]$/ {if (block) exit 1; block=1; next}
+        /^# pepino-fq end$/ {if (!block) exit 1; block=0; next}
+        !block {print}
+        END {if (block) exit 1}' "$source" > "$tmp" || { rm -f "$tmp"; return 1; }
+    if [[ $family != 0 ]]; then
+        if grep -Eq '^[[:space:]]*precedence[[:space:]]' "$tmp"; then
+            rm -f "$tmp"
+            fail "已有自定义 precedence 规则，未更改系统。"
+            return 1
+        fi
+        # glibc 中第一条自定义 precedence 会替换整张默认表。
+        cat >> "$tmp" <<EOF
+# pepino-fq begin $family
+precedence ::1/128 100
+precedence ::/0 40
+precedence 2002::/16 30
+precedence ::/96 20
+precedence ::ffff:0:0/96 $([[ $family == 4 ]] && echo 60 || echo 10)
+# pepino-fq end
+EOF
+    fi
+    chmod 644 "$tmp"
+    mv "$tmp" "$GAI"
+}
+
+system_menu() {
+    getconf GNU_LIBC_VERSION >/dev/null 2>&1 || { fail "仅 glibc 支持 gai.conf，当前系统请用代理出口菜单。"; return 1; }
+    echo '影响使用 glibc 地址排序的应用，已运行的应用可能需重启。'
+    ask '服务器地址优先级  4) IPv4 优先  6) IPv6 优先  0) 恢复默认 [取消] '
+    case $REPLY in 4|6|0) set_system "$REPLY" ;; esac
+}
+
+kernel_pair() {
+    sysctl -q -w "$QDISC=$1" && sysctl -q -w "$CC=$2" &&
+        [[ $(sysctl -n "$QDISC") == "$1" && $(sysctl -n "$CC") == "$2" ]]
+}
+
+enable_bbr() {
+    local oldq oldcc available
+    oldq=$(sysctl -n "$QDISC") || return 1
+    oldcc=$(sysctl -n "$CC") || return 1
+    modprobe tcp_bbr 2>/dev/null || :
+    modprobe sch_fq 2>/dev/null || :
+    available=$(sysctl -n net.ipv4.tcp_available_congestion_control) || return 1
+    [[ " $available " == *' bbr '* ]] || { fail '内核未提供 BBR，未修改参数。'; return 1; }
+    if [[ -e $SYS && ! -f $DIR/kernel.before ]]; then fail "已有 $SYS，未覆盖"; return 1; fi
+    mkdir -p "${SYS%/*}"
+    printf '%s = fq\n%s = bbr\n' "$QDISC" "$CC" > "$SYS.new"
+    chmod 644 "$SYS.new"
+    if [[ ! -s $DIR/kernel.before ]]; then printf '%s %s\n' "$oldq" "$oldcc" > "$DIR/kernel.before"; fi
+    if ! kernel_pair fq bbr || ! mv "$SYS.new" "$SYS"; then
+        kernel_pair "$oldq" "$oldcc" || echo '请检查内核参数是否已恢复。' >&2
+        rm -f "$SYS.new"
+        [[ -e $SYS ]] || rm -f "$DIR/kernel.before"
+        fail "无法启用 BBR + FQ，请检查内核与容器权限。"
+        return 1
+    fi
+    echo '已启用 BBR + FQ。现有网卡队列可能在重启后才使用新默认值。'
+}
+
+restore_bbr() {
+    local q cc
+    read -r q cc < "$DIR/kernel.before"
+    kernel_pair "$q" "$cc" || return 1
+    rm -f "$SYS" "$DIR/kernel.before"
+}
+
+strategy_info() {
+    jq -r 'if .route.final=="relay" then "relay"
+        else [.outbounds[]|select(.tag=="direct")|.domain_resolver.strategy][0] // "auto" end' "$CFG"
+}
+
+ip_line() {
+    local family=$1 addr=$2 policy=$3 suffix='' ip
+    if [[ $policy == ipv4_only && $family == 6 || $policy == ipv6_only && $family == 4 ]]; then
+        suffix='（代理禁用）'
+    fi
+    printf '  IPv%s  %s%s\n' "$family" "${addr:-公网未探测到}" "$suffix"
+    while read -r ip; do
+        if [[ -n $ip && $ip != "$addr" ]]; then printf '        %s（网卡）\n' "$ip"; fi
+    done < <(ip "-$family" -o addr show scope global 2>/dev/null | awk '{split($4,a,"/");print a[1]}' | sort -u)
+}
+
+dashboard() {
+    local state=停止 strategy label family syslabel first=4
+    if svc active; then state=运行中; fi
+    strategy=$(strategy_info)
+    family=$(system_family)
+    case $family in
+        4|6) syslabel="IPv$family 优先"; first=$family ;;
+        *) syslabel='系统默认或外部配置' ;;
+    esac
+    case $strategy in
+        prefer_ipv4) label='IPv4 优先'; first=4 ;;
+        prefer_ipv6) label='IPv6 优先'; first=6 ;;
+        ipv4_only) label='仅 IPv4'; first=4 ;;
+        ipv6_only) label='仅 IPv6'; first=6 ;;
+        relay) label='SS 中转（下列为本机地址）' ;;
+        *) label='默认'; if [[ ! $family && -n $V6 && ! $V4 ]]; then first=6; fi ;;
+    esac
+    printf '\n──── pepino-fq  ·  sing-box %s ────\n' "$state"
+    jq -r '.inbounds[] | "  " + ({"shadowsocks":"Shadowsocks","tuic":"TUIC",
+         "hysteria2":"Hysteria2","vless":"VLESS Reality","anytls":"AnyTLS Reality"}[.type] // .type)
+         + "  " + (.listen_port|tostring) + "  " +
+        (if .type=="shadowsocks" then "TCP/UDP" elif .type=="tuic" or .type=="hysteria2" then "UDP" else "TCP" end)' "$CFG"
+    printf '代理出口  %s    服务器  %s\n' "$label" "$syslabel"
+    if [[ $first == 6 ]]; then
+        ip_line 6 "$V6" "$strategy"; ip_line 4 "$V4" "$strategy"
+    else
+        ip_line 4 "$V4" "$strategy"; ip_line 6 "$V6" "$strategy"
+    fi
+    printf '订阅地址  %s    HTTP  ' "$(<"$DIR/host")"
+    if [[ -s $DIR/sub.port ]] && svc active "$SUB"; then echo "$(<"$DIR/sub.port")"; else echo '关闭'; fi
+    printf 'TCP 拥塞算法  %s    默认队列  %s\n' \
+        "$(sysctl -n "$CC" 2>/dev/null || echo 未知)" "$(sysctl -n "$QDISC" 2>/dev/null || echo 未知)"
+    echo '──────────────────────────────────────'
+}
+
+change_port() {
+    local n taken
+    jq -r '.inbounds | to_entries[] | "\(.key+1)) \(.value.type)  \(.value.listen_port)"' "$CFG"
+    ask '选择协议编号 '
+    n=$REPLY
+    [[ $n =~ ^[1-9]$ && $n -le $(jq '.inbounds|length' "$CFG") ]] || fail '无效编号'
+    taken=$(jq -r '[.inbounds[].listen_port]|join(" ")' "$CFG")
+    if [[ -f $DIR/sub.port ]]; then taken+=" $(<"$DIR/sub.port")"; fi
+    choose_port '新' "$taken"
+    jq --argjson port "$PORT" --argjson n "$n" '.inbounds[$n-1].listen_port=$port' "$CFG" > "$DIR/next.json"
+    apply_config
+}
+
+edit_config() {
+    echo '请保留 direct 出站、local DNS、Reality 密钥和每个协议的单用户结构。'
+    cp "$CFG" "$DIR/next.json"
+    "${EDITOR:-vi}" "$DIR/next.json"
+    apply_config
+}
+
+make_relay() {
+    local encoded
+    encoded=$(jq -ec --arg server "$(<"$DIR/host")" '
+        first(.inbounds[] | select(.type=="shadowsocks")) |
+        {type:"shadowsocks",tag:"relay",server:$server,server_port:.listen_port,
+        method,password,domain_resolver:{server:"local"}} | @base64' -r "$CFG") ||
+        { fail '需先部署 Shadowsocks 作为出口。'; return 1; }
+    cat > "$DIR/relay.sh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+code=\$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/main/install.sh)
+PEPINO_RELAY=$encoded bash -c "\$code"
+EOF
+    echo "在另一台服务器执行 bash relay.sh。$DIR/relay.sh 含 SS 密码，请私密传输。"
+}
+
+save_cli() {
+    local src=${BASH_SOURCE[0]:-}
+    mkdir -p /usr/local/bin
+    if [[ -f $src ]]; then
+        cp "$src" "$CLI.new"
+    elif [[ ${BASH_EXECUTION_STRING:-} == '#!/usr/bin/env bash'* ]]; then
+        printf '%s\n' "$BASH_EXECUTION_STRING" > "$CLI.new"
+    else
+        fail '请用 bash install.sh 或 README 中的命令运行。'
+        return 1
+    fi
+    bash -n "$CLI.new"
+    chmod 755 "$CLI.new"
+    mv "$CLI.new" "$CLI"
+    if [[ ! -e /usr/local/bin/sb && ! -L /usr/local/bin/sb ]] && ! command -v sb >/dev/null; then
+        ln -s "$CLI" /usr/local/bin/sb
+    fi
+}
+
+update_core() {
+    download_core
+    "$BIN.new" check -c "$CFG"
+    cp "$BIN" "$BIN.bak"
+    mv "$BIN.new" "$BIN"
+    if ! restart_checked; then
+        mv "$BIN.bak" "$BIN"
+        restart_checked
+        fail '新内核启动失败，已回退。'
+    fi
+    rm -f "$BIN.bak"
+}
+
+uninstall() {
+    confirm "卸载 pepino-fq 并删除 $DIR 内的配置和密钥？" || return 0
+    if [[ -f $DIR/kernel.before ]]; then restore_bbr; fi
+    if [[ -n $(system_family) ]]; then set_system 0; fi
+    if [[ -e $DIR/sub.port ]]; then remove_service "$SUB"; fi
+    remove_service "$SERVICE"
+    if [[ $(readlink /usr/local/bin/sb || :) == "$CLI" ]]; then rm -f /usr/local/bin/sb; fi
+    rm -f "$CLI" "$BIN" "$BIN.new" "$BIN.bak"
+    rm -rf -- /etc/pepino-fq
+    echo '已卸载 pepino-fq。'
+}
+
+menu_action() {
+    case $1 in
+        1) show_links ;;
+        2) choose_host; set_host "$HOST"; show_links ;;
+        3)
+            [[ $(strategy_info) != relay ]] || fail '请在 SS 出口机上修改代理出口。'
+            choose_strategy
+            policy "$STRATEGY" < "$CFG" > "$DIR/next.json"
+            apply_config ;;
+        4) system_menu ;;
+        5)
+            ask '1) 启用 BBR + FQ  2) 恢复原值 [取消] '
+            case $REPLY in
+                1) enable_bbr ;;
+                2) [[ -s $DIR/kernel.before ]] || fail '没有保存的原值'; restore_bbr ;;
+            esac ;;
+        6) change_port ;;
+        7) toggle_subscription ;;
+        8) edit_config ;;
+        9) svc start ;;
+        10) svc stop ;;
+        11) restart_checked ;;
+        12) echo "$CFG"; "$BIN" version; svc status ;;
+        13) make_relay ;;
+        14) update_core ;;
+        15) refresh_ips ;;
+        16) uninstall ;;
+        *) echo '请输入菜单编号。' ;;
+    esac
+}
+
+menu() {
+    local choice rc
+    while [[ -f $CFG ]]; do
+        dashboard
+        cat <<EOF
+ 1) 查看节点和订阅链接     2) 更换订阅地址
+ 3) 设置代理出口优先级     4) 设置服务器 IP 优先级
+ 5) 启用或恢复 BBR + FQ    6) 修改协议端口
+ 7) 开关 HTTP 订阅         8) 编辑配置并检查
+ 9) 启动服务              10) 停止服务
+11) 重启服务              12) 查看状态和配置路径
+13) 生成中转机脚本        14) 安装脚本指定内核 v$VERSION
+15) 刷新公网 IP           16) 卸载
+ 0) 退出
+EOF
+        ask '请选择 ' || break
+        choice=$REPLY
+        case $choice in
+            0) break ;;
+            15) refresh_ips; continue ;;
+        esac
+        # 子进程内保留 errexit，单项操作失败不退出整个管理面板。
+        set +e
+        ( set -e; menu_action "$choice" )
+        rc=$?
+        set -e
+        if ((rc)); then echo '操作未完成，请检查上方提示。' >&2; fi
+    done
+}
+
+main() {
+    [[ $(uname -s) == Linux && $EUID == 0 ]] || fail '请在 Linux 服务器上使用 root 运行。'
+    if [[ -d /run/systemd/system ]]; then INIT=systemd
+    elif command -v rc-service >/dev/null; then INIT=openrc
+    else fail '需要正在运行的 systemd 或 OpenRC。'; fi
+    if [[ -f $CFG && -f $DIR/installed ]]; then
+        [[ ! ${PEPINO_RELAY:-} ]] || fail '该机器已安装，不能直接改作中转。'
+        if [[ ! ${BASH_SOURCE[0]:-} || ! ${BASH_SOURCE[0]:-} -ef $CLI ]]; then save_cli; fi
+        refresh_ips
+        menu
+        return
+    fi
+    if [[ -e $DIR && ! -f $DIR/installing ]]; then fail "已有 $DIR，已停止以保护原配置。"; fi
+    if [[ ! -e $DIR && ( -e $BIN || -e $CLI || -e /etc/systemd/system/$SERVICE.service || -e /etc/init.d/$SERVICE ) ]]; then
+        fail '检测到同名文件或服务，已停止安装。'
+    fi
+    mkdir -p "$DIR"
+    chmod 700 "$DIR"
+    touch "$DIR/installing"
+    dependencies
+    download_core
+    mv "$BIN.new" "$BIN"
+    if [[ -n ${PEPINO_RELAY:-} ]]; then
+        printf '%s' "$PEPINO_RELAY" | base64 -d | jq -e 'select(.type=="shadowsocks" and .tag=="relay")' > "$DIR/relay.json"
+    else
+        rm -f "$DIR/relay.json"
+    fi
+    refresh_ips
+    choose_host
+    configure
+    "$BIN" check -c "$DIR/next.json"
+    mv "$DIR/next.json" "$CFG"
+    set_host "$HOST"
+    save_cli
+    write_service "$SERVICE" "$BIN" "run -c $CFG"
+    restart_checked || fail '启动失败，请查看服务日志，修复后可重新运行安装。'
+    mv "$DIR/installing" "$DIR/installed"
+    echo '部署完成。使用 pepino-fq 打开面板，请在防火墙和安全组放行所选端口。'
+    if [[ /usr/local/bin/sb -ef $CLI ]]; then echo '快捷命令  sb'; fi
+    show_links
+    menu
+}
+
+if [[ -z ${BASH_SOURCE[0]:-} || ${BASH_SOURCE[0]:-} == "$0" ]]; then main "$@"; fi
