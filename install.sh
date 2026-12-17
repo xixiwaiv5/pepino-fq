@@ -20,7 +20,14 @@ types=('' shadowsocks hysteria2 tuic vless anytls)
 
 fail() { printf '错误 · %s\n' "$*" >&2; return 1; }
 ask() { printf '%s' "$1" >&2; IFS= read -r REPLY; }
-confirm() { ask "$1 [y/N] " && [[ $REPLY == [yY] ]]; }
+ask_choice() {
+    local title=$1 prompt=$2
+    shift 2
+    printf '\n%s\n' "$title" >&2
+    printf '%s\n' "$@" >&2
+    ask "$prompt "
+}
+confirm() { ask_choice "$1" '请选择 [N]' 'y) 是' 'n) 否' && [[ $REPLY == [yY] ]]; }
 
 packages() {
     if command -v apk >/dev/null; then
@@ -131,7 +138,10 @@ choose_host() {
     local family addr
     printf '公网 IPv4  %s\n公网 IPv6  %s\n' "${V4:-未探测到}" "${V6:-未探测到}" >&2
     while :; do
-        ask "订阅和节点地址  4) IPv4  6) IPv6  3) 手动 IP 或域名 [自动] "
+        ask_choice '订阅和节点地址' '请选择 [回车自动]' \
+            '4) IPv4' \
+            '6) IPv6' \
+            '3) 手动输入 IP 或域名'
         family=$REPLY
         if [[ -z $family ]]; then
             if [[ $V4 ]]; then family=4; elif [[ $V6 ]]; then family=6; else family=3; fi
@@ -155,7 +165,12 @@ choose_host() {
 }
 
 choose_strategy() {
-    ask '代理出口  1) IPv4 优先  2) IPv6 优先  3) 仅 IPv4  4) 仅 IPv6  0) 默认 [0] '
+    ask_choice '代理出口' '请选择 [0]' \
+        '1) IPv4 优先' \
+        '2) IPv6 优先' \
+        '3) 仅 IPv4' \
+        '4) 仅 IPv6' \
+        '0) 默认'
     case $REPLY in
         1) STRATEGY=prefer_ipv4 ;; 2) STRATEGY=prefer_ipv6 ;;
         3) STRATEGY=ipv4_only ;; 4) STRATEGY=ipv6_only ;;
@@ -255,15 +270,21 @@ configure() {
         selected='4'
         STRATEGY=''
     else
-        echo '1) Shadowsocks  2) Hysteria2  3) TUIC  4) VLESS Reality  5) AnyTLS Reality'
-        ask '输入协议编号，用空格分隔 [1 2 3 4 5] '
+        ask_choice '部署协议' '输入编号，多选用空格分隔 [回车全选]' \
+            '1) Shadowsocks' \
+            '2) Hysteria2' \
+            '3) TUIC' \
+            '4) VLESS Reality' \
+            '5) AnyTLS Reality'
         selected=${REPLY:-1 2 3 4 5}
         [[ $selected =~ ^[1-5]([[:space:]]+[1-5])*$ ]] || fail "无效的协议选择"
         choose_strategy
     fi
     read -ra ids <<< "$selected"
     if [[ $selected == *1* ]]; then
-        ask 'SS 加密  1) 2022-blake3-aes-128-gcm  2) aes-128-gcm [1] '
+        ask_choice 'SS 加密方式' '请选择 [1]' \
+            '1) 2022-blake3-aes-128-gcm' \
+            '2) aes-128-gcm'
         case $REPLY in 2) method=aes-128-gcm ;; 1|'') ;; *) fail "无效加密方式" ;; esac
     fi
     if [[ $selected == *4* || $selected == *5* ]]; then
@@ -542,7 +563,10 @@ EOF
 system_menu() {
     getconf GNU_LIBC_VERSION >/dev/null 2>&1 || { fail "仅 glibc 支持 gai.conf，当前系统请用代理出口菜单。"; return 1; }
     echo '影响使用 glibc 地址排序的应用，已运行的应用可能需重启。'
-    ask '服务器地址优先级  4) IPv4 优先  6) IPv6 优先  0) 恢复默认 [取消] '
+    ask_choice '服务器地址优先级' '请选择 [回车取消]' \
+        '4) IPv4 优先' \
+        '6) IPv6 优先' \
+        '0) 恢复默认'
     case $REPLY in 4|6|0) set_system "$REPLY" ;; esac
 }
 
@@ -607,7 +631,9 @@ bind_source() {
 
 source_menu() {
     [[ $(strategy_info) != relay ]] || fail '请在出口机上设置。'
-    ask '绑定代理出口源地址  4) IPv4  6) IPv6 [取消] '
+    ask_choice '绑定代理出口源地址' '请选择 [回车取消]' \
+        '4) IPv4' \
+        '6) IPv6'
     local family=$REPLY
     [[ $family == 4 || $family == 6 ]] || return 0
     local_ips "$family"
@@ -760,7 +786,9 @@ menu_action() {
             apply_config ;;
         4) system_menu ;;
         5)
-            ask '1) 启用 BBR + FQ  2) 恢复原值 [取消] '
+            ask_choice 'TCP 拥塞控制' '请选择 [回车取消]' \
+                '1) 启用 BBR + FQ' \
+                '2) 恢复原值'
             case $REPLY in
                 1) enable_bbr ;;
                 2) [[ -s $DIR/kernel.before ]] || fail '没有保存的原值'; restore_bbr ;;
@@ -786,14 +814,22 @@ menu() {
     while [[ -f $CFG ]]; do
         dashboard
         cat <<EOF
- 1) 查看节点和订阅链接     2) 更换订阅地址
- 3) 设置代理出口优先级     4) 设置服务器 IP 优先级
- 5) 启用或恢复 BBR + FQ    6) 修改协议端口
- 7) 开关 HTTP 订阅         8) 编辑配置并检查
- 9) 启动服务              10) 停止服务
-11) 重启服务              12) 查看状态和配置路径
-13) 生成中转机脚本        14) 安装脚本指定内核 v$VERSION
-15) 刷新公网 IP           16) 绑定代理出口源 IP
+ 1) 查看节点和订阅链接
+ 2) 更换订阅地址
+ 3) 设置代理出口优先级
+ 4) 设置服务器 IP 优先级
+ 5) 启用或恢复 BBR + FQ
+ 6) 修改协议端口
+ 7) 开关 HTTP 订阅
+ 8) 编辑配置并检查
+ 9) 启动服务
+10) 停止服务
+11) 重启服务
+12) 查看状态和配置路径
+13) 生成中转机脚本
+14) 安装脚本指定内核 v$VERSION
+15) 刷新公网 IP
+16) 绑定代理出口源 IP
 17) 卸载
  0) 退出
 EOF

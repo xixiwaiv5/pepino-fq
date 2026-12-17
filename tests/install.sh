@@ -8,7 +8,14 @@ printf '[Service]\nPrivateNetwork=yes\n' > /run/systemd/system/pepino-fq.service
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 # 地址族已由 loopback.sh 独立测试，这里不假设运行器具有公网 IPv6。
-bash -c "$(cat install.sh)" > "$log" <<< $'3\n127.0.0.1\n1\n0\n1\n\n0'
+bash -c "$(cat install.sh)" > "$log" 2>&1 <<< $'3\n127.0.0.1\n1\n0\n1\n\n0'
+for option in '4) IPv4' '1) Shadowsocks' '5) AnyTLS Reality' '2) IPv6 优先' '2) aes-128-gcm' ' 1) 查看节点和订阅链接' '16) 绑定代理出口源 IP'; do
+    grep -Fxq "$option" "$log"
+done
+if grep -Eq '^[[:space:]]*[0-9]+\) .* [0-9]+\) ' "$log"; then
+    echo '发现同一行包含多个选项' >&2
+    exit 1
+fi
 systemctl is-active --quiet pepino-fq
 cmp install.sh /usr/local/bin/pepino-fq
 grep -Fq '代理出口  默认' "$log"
