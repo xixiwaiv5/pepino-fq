@@ -3,7 +3,7 @@
 <p align="center">面向小内存 Linux VPS 的 sing-box 部署脚本，支持六种协议、双栈出口和 BBR + FQ。</p>
 
 <p align="center">
-  <a href="./install.sh">脚本 v0.4.4</a> ·
+  <a href="./install.sh">脚本 v0.4.5</a> ·
   <a href="https://github.com/SagerNet/sing-box/releases/tag/v1.14.9">sing-box v1.14.9</a> ·
   <a href="https://github.com/xixiwaiv5/pepino-fq/actions/workflows/check.yml">Linux 测试</a>
 </p>
@@ -38,10 +38,12 @@ code=$(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.githu
 | OpenRC | Alpine，精简系统先执行 `apk add bash curl ca-certificates` |
 | CPU | amd64、arm64、armv7、armv6、386、riscv64 |
 
-脚本会补装缺少的依赖，下载对应架构的 sing-box 并校验 SHA-256。遇到 GitHub API 限流或下载缓存时，可使用固定版本 **v0.4.4**。
+脚本会补装缺少的依赖，校验 sing-box 的 SHA-256，并在替换程序前检查能否启动。Alpine 的 x86_64 和 aarch64 服务器分别使用 `amd64-musl` 和 `arm64-musl`。
+
+如果旧版在首次安装时提示 sing-box 文件存在却无法执行，可直接运行下面的 **v0.4.5** 命令重新安装，无需先卸载。若已完成安装，只需更新管理脚本后选择 `11 → 6` 重装内核。
 
 ```bash
-code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/748154b085f21b024de449e3317766875ce98309/install.sh) && bash -c "$code"
+code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/a7d8e1bfcacf05de63b0c435acfd9e3a0670ba55/install.sh) && bash -c "$code"
 ```
 
 </details>
