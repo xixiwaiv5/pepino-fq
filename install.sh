@@ -13,6 +13,7 @@ CC=net.ipv4.tcp_congestion_control
 QDISC=net.core.default_qdisc
 SERVICE=pepino-fq
 SUB=pepino-fq-sub
+SCRIPT_VERSION=0.1.0
 VERSION=1.14.9
 V4='' V6=''
 names=('' Shadowsocks Hysteria2 TUIC 'VLESS Reality' 'AnyTLS Reality')
@@ -1024,6 +1025,7 @@ menu() {
 
 main() {
     [[ $(uname -s) == Linux && $EUID == 0 ]] || fail '请在 Linux 服务器上使用 root 运行。'
+    printf '[INFO] pepino-fq 安装管理脚本 v%s\n' "$SCRIPT_VERSION"
     if [[ -d /run/systemd/system ]]; then INIT=systemd
     elif command -v rc-service >/dev/null; then INIT=openrc
     else fail '需要正在运行的 systemd 或 OpenRC。'; fi
@@ -1043,7 +1045,9 @@ main() {
     chmod 700 "$DIR"
     touch "$DIR/installing"
     dependencies
-    echo '[INFO] 依赖安装完成'
+    local jq_version
+    jq_version=$(jq --version) || fail 'jq 无法执行，请检查安装结果和 PATH。'
+    printf '[INFO] 依赖检查通过 · %s\n' "$jq_version"
     ask_node_name
     printf '%s\n' "$REPLY" > "$DIR/node_name"
     download_core

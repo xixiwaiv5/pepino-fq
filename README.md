@@ -9,8 +9,10 @@
 在有 Bash 和 curl 的 Linux 服务器以 root 执行。建议先查看 [install.sh](./install.sh)。
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/main/install.sh)"
+bash -c "$(curl -fsSL "https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/main/install.sh?t=$(date +%s)")"
 ```
+
+启动时会显示脚本版本。首次安装会先补齐缺少的依赖，打印 `jq` 版本后再询问节点名称。如果在 Reality 握手域名之后遇到 `jq: command not found`，请检查开头是否出现版本号。旧脚本可能来自下载缓存，重新执行上面的命令即可重试，无需卸载。
 
 适用于使用 systemd 的 Debian、Ubuntu、Fedora、RHEL 系发行版和使用 OpenRC 的 Alpine。Alpine 精简系统请先执行 `apk add bash curl ca-certificates`。安装时会调用系统包管理器，并下载 [sing-box v1.14.9](https://github.com/SagerNet/sing-box/releases/tag/v1.14.9)，按架构核对 SHA-256。支持 amd64、arm64、armv7、armv6、386 和 riscv64。
 

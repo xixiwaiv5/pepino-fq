@@ -16,6 +16,27 @@ dependencies
 jq -ne 'true'
 [[ -z $(missing_packages) ]]
 
+# 在刚补装 jq 的同一容器内使用默认选项生成五协议配置和订阅。
+DIR=$(mktemp -d)
+CFG=$DIR/config.json
+BIN=$DIR/bin/sing-box
+download_core
+mv "$BIN.new" "$BIN"
+V4=192.0.2.1
+V6=2001:db8::1
+ask_node_name <<< '11'
+printf '%s\n' "$REPLY" > "$DIR/node_name"
+choose_host <<< ''
+configure <<< $'\n\n\n\n\n\n\n\n'
+mv "$DIR/next.json" "$CFG"
+"$BIN" check -c "$CFG"
+jq -e '(.inbounds | length)==5 and
+    ([.inbounds[] | select(.tls.reality.enabled) | .tls.server_name] ==
+     ["addons.mozilla.org", "addons.mozilla.org"])' "$CFG"
+set_host "$HOST"
+[[ $(grep -c -- '-11$' "$DIR/nodes.txt") == 5 ]]
+echo "精简 Debian 补装 $(jq --version) 后，默认五协议、Reality 和订阅检查通过。"
+
 # 已装齐时不应再调用包管理器。模拟 jq 损坏时只报告 jq。
 packages() { return 1; }
 dependencies
