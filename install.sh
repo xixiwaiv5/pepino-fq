@@ -13,7 +13,7 @@ CC=net.ipv4.tcp_congestion_control
 QDISC=net.core.default_qdisc
 SERVICE=pepino-fq
 SUB=pepino-fq-sub
-SCRIPT_VERSION=0.3.1
+SCRIPT_VERSION=0.4.0
 VERSION=1.14.9
 FIRST_PORT=8700
 V4='' V6=''
@@ -701,6 +701,105 @@ strategy_info() {
         else [.outbounds[]|select(.tag=="direct")|.domain_resolver.strategy][0] // "auto" end' "$CFG"
 }
 
+strategy_label() {
+    case $1 in
+        prefer_ipv4) echo 'IPv4 优先' ;;
+        prefer_ipv6) echo 'IPv6 优先' ;;
+        ipv4_only) echo '仅 IPv4' ;;
+        ipv6_only) echo '仅 IPv6' ;;
+        relay) echo 'SS 中转（下列为本机地址）' ;;
+        *) echo '默认' ;;
+    esac
+}
+
+# 独立进程只接收一次本机 CONNECT，按 PID 取出站套接字，避免混入其他用户的连接。
+probe_connection() (
+    local host=$1 port=$2 tmp pid='' token auth listener='' response pair='' i
+    tmp=$(mktemp -d "$DIR/probe.XXXXXX") || return 1
+    trap 'if [[ $pid ]]; then kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fi
+          rm -rf -- "$tmp"' EXIT
+    trap 'exit 1' INT TERM HUP
+    token=$(openssl rand -hex 16) || return 1
+    auth=$(printf 'probe:%s' "$token" | base64) || return 1
+    # 保留 DNS、源地址绑定和路由。只支持脚本生成的直连出口，避免把中转或 DNS 连接当作目标。
+    if ! jq -e --arg token "$token" '
+        select(.route.final=="direct" and (.outbounds|length)==1 and
+            .outbounds[0].type=="direct" and all(.dns.servers[]; .type=="local" or .type=="hosts")) |
+        {dns,route,outbounds,log:{level:"error"},inbounds:[{
+            type:"http",tag:.inbounds[0].tag,listen:"127.0.0.1",listen_port:0,
+            users:[{username:"probe",password:$token}]
+        }]}' "$CFG" > "$tmp/config.json"; then
+        fail '仅支持脚本默认的直连出站和本地 DNS 配置。'
+        return 1
+    fi
+    "$BIN" run -c "$tmp/config.json" </dev/null >"$tmp/log" 2>&1 &
+    pid=$!
+    for ((i=0; i<40; i++)); do
+        kill -0 "$pid" 2>/dev/null || break
+        listener=$(ss -H -lntp | awk -v pid="pid=$pid," '
+            index($0,pid) {for(i=1;i<=NF;i++) if($i ~ /^127\.0\.0\.1:[0-9]+$/) {
+                sub(/^.*:/,"",$i); print $i; exit
+            }}')
+        [[ $listener ]] && break
+        sleep 0.1
+    done
+    if ! valid_port "$listener"; then
+        fail '检测进程未能启动，请检查 sing-box 配置和 ss 权限。'
+        return 1
+    fi
+    exec 7<>"/dev/tcp/127.0.0.1/$listener" || return 1
+    printf 'CONNECT %s:%s HTTP/1.1\r\nHost: %s:%s\r\nProxy-Authorization: Basic %s\r\n\r\n' \
+        "$host" "$port" "$host" "$port" "$auth" >&7 || return 1
+    if ! IFS= read -r -t 10 response <&7 || [[ $response != HTTP/*' 200 '* ]]; then
+        fail "未能连接 $host:$port，请检查域名、DNS 和出口策略。"
+        return 1
+    fi
+    # CONNECT 可能先于目标拨号完成。只读取已建立的 TCP 连接，保留完整 IPv6 地址。
+    for ((i=0; i<100; i++)); do
+        pair=$(ss -H -ntp state established "( dport = :$port )" | awk -v pid="pid=$pid," -v port="$port" '
+            index($0,pid) {for(i=2;i<=NF;i++) if($i ~ (":" port "$")) {
+                a=$(i-1); b=$i; sub(/:[0-9]+$/,"",a); sub(/:[0-9]+$/,"",b)
+                gsub(/[][]/,"",a); gsub(/[][]/,"",b); print a,b; exit
+            }}')
+        if [[ $pair ]]; then printf '%s\n' "$pair"; return 0; fi
+        sleep 0.1
+    done
+    fail "未检测到 $host:$port 的已建立连接，请检查目标和网络。"
+)
+
+probe_menu() {
+    local host strategy pair src dst family
+    panel_title '代理出口检测'
+    strategy=$(strategy_info)
+    if [[ $strategy == relay ]]; then
+        echo '本机使用 SS 中转，请在最终出口机上检测。'
+        return 0
+    fi
+    echo '  按当前代理配置连接目标 TCP 443 端口。'
+    while :; do
+        ask '  请输入域名，如 www.google.com [回车返回] > ' || return 0
+        [[ $REPLY ]] || return 0
+        host=${REPLY,,}
+        if ! valid_domain "$host" || [[ $host == .* ]]; then
+            echo '  请输入完整域名，不带 https://、端口或路径。'
+            continue
+        fi
+        echo "  正在连接 $host:443 …"
+        if pair=$(probe_connection "$host" 443); then
+            read -r src dst <<< "$pair"
+            if valid_ip 4 "$src" && valid_ip 4 "$dst"; then family=IPv4
+            elif valid_ip 6 "$src" && valid_ip 6 "$dst"; then family=IPv6
+            else fail '无法识别检测到的连接地址。'; return 1; fi
+            panel_value '检测域名    ' "$host"
+            panel_value '出口策略    ' "$(strategy_label "$strategy")"
+            panel_value '实际连接    ' "$family" "$good"
+            panel_value '本机源 IP   ' "$src" "$accent"
+            panel_value '目标 IP     ' "$dst" "$accent"
+            echo '  经 NAT 转换后，网站看到的公网 IP 可能不同。'
+        fi
+    done
+}
+
 local_ips() {
     ip "-$1" -o addr show scope global 2>/dev/null |
         awk '!/ tentative | dadfailed /{split($4,a,"/");print a[1]}' | sort -u
@@ -827,13 +926,11 @@ dashboard() {
         4|6) syslabel="IPv$family 优先"; first=$family ;;
         *) syslabel='系统默认或外部配置' ;;
     esac
+    label=$(strategy_label "$strategy")
     case $strategy in
-        prefer_ipv4) label='IPv4 优先'; first=4 ;;
-        prefer_ipv6) label='IPv6 优先'; first=6 ;;
-        ipv4_only) label='仅 IPv4'; first=4 ;;
-        ipv6_only) label='仅 IPv6'; first=6 ;;
-        relay) label='SS 中转（下列为本机地址）' ;;
-        *) label='默认'; if [[ ! $family && -n $V6 && ! $V4 ]]; then first=6; fi ;;
+        prefer_ipv4|ipv4_only) first=4 ;;
+        prefer_ipv6|ipv6_only) first=6 ;;
+        auto) if [[ ! $family && -n $V6 && ! $V4 ]]; then first=6; fi ;;
     esac
     printf '\n  %spepino-fq%s  /  sing-box%*s%s● %s%s\n' \
         "$accent" "$reset" "$((panel_width - 30))" '' "$state_color" "$state" "$reset"
@@ -1034,14 +1131,15 @@ menu_action() {
             echo "配置文件  $CFG"
             "$BIN" version
             svc status || [[ $? == 3 ]] ;;
-        11) uninstall ;;
+        11) probe_menu ;;
+        12) uninstall ;;
         *) echo '请输入菜单编号。' ;;
     esac
 }
 
 menu_item() {
     local color=$accent
-    if [[ $1 == 11 ]]; then color=$bad; fi
+    if [[ $1 == 12 ]]; then color=$bad; fi
     printf '  %s%2d)%s %s\n' "$color" "$1" "$reset" "$2"
 }
 
@@ -1088,7 +1186,8 @@ menu() {
         menu_item 8 '高级设置'
         menu_item 9 '服务设置'
         menu_item 10 '常用脚本'
-        menu_item 11 '卸载'
+        menu_item 11 '代理出口检测'
+        menu_item 12 '卸载'
         menu_item 0 '退出'
         ask "  ${strong}请选择${reset} " || break
         choice=$REPLY

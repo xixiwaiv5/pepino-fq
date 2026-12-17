@@ -69,6 +69,14 @@ for mode in prefer_ipv4 prefer_ipv6 ipv4_only ipv6_only; do
     fi
     if [[ $mode == ipv4_only ]] && via_proxy '[::1]' 2>/dev/null; then exit 1; fi
     if [[ $mode == ipv6_only ]] && via_proxy 127.0.0.1 2>/dev/null; then exit 1; fi
+    # 主服务保持运行，检测进程应独立拨号并报告真实的两端地址。
+    pair=$(DIR=$dir CFG=$dir/probe.json BIN=$bin probe_connection dual.test 50003)
+    [[ $pair == "$actual $actual" ]]
+    if compgen -G "$dir/probe.??????" >/dev/null; then exit 1; fi
+    kill -0 "$core"
     kill "$core"
     wait "$core" || true
 done
+jq '.outbounds[0].inet4_bind_address="127.0.0.2"' "$dir/dual.json" | policy ipv4_only > "$dir/bound.json"
+pair=$(DIR=$dir CFG=$dir/bound.json BIN=$bin probe_connection dual.test 50003)
+[[ $pair == '127.0.0.2 127.0.0.1' ]]

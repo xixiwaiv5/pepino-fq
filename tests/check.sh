@@ -71,8 +71,8 @@ grep -Eq '^socks5://pepino:[a-f0-9]{32}@\[2001:db8::a\]:11006#socks5$' "$DIR/nod
 rename_nodes <<< '香港 01#A'
 [[ $(grep -Fc -- '-%E9%A6%99%E6%B8%AF%2001%23A' "$DIR/nodes.txt") == 6 ]]
 cp "$DIR/nodes.txt" "$DIR/original"
-COLUMNS=40 show_links > "$DIR/links"
-[[ $(grep -Exc '^[*]{40}$' "$DIR/links") == 2 ]]
+COLUMNS=80 show_links > "$DIR/links"
+[[ $(grep -Exc '^[*]{20}$' "$DIR/links") == 2 ]]
 grep -E '^[a-z0-9]+://' "$DIR/links" | cmp - "$DIR/original"
 cmp "$DIR/nodes.txt" "$DIR/original"
 base64 -d < "$DIR/sub.txt" | cmp - "$DIR/nodes.txt"
@@ -102,6 +102,29 @@ policy prefer_ipv4 < "$CFG" > "$DIR/next.json"
 apply_config
 COLUMNS=80 dashboard > "$DIR/status"
 grep -Eq '代理出口 +IPv4 优先 +192.0.2.21' "$DIR/status"
+(
+    # 模拟首选 IPv4 不可用，面板应按实际连接显示 IPv6，并允许连续检测。
+    probe_connection() {
+        [[ $2 == 443 ]] || return 1
+        case $1 in
+            dual.test) echo '2001:db8::1 2001:db8::2' ;;
+            v4.test) echo '192.0.2.21 192.0.2.22' ;;
+            *) return 1 ;;
+        esac
+    }
+    menu <<< $'11\nhttps://dual.test/\nfail.test\nDUAL.test\nv4.test\n\n0' > "$DIR/menu"
+    grep -Fq '请输入完整域名' "$DIR/menu"
+    grep -Eq '出口策略 +IPv4 优先' "$DIR/menu"
+    grep -Eq '实际连接 +IPv6' "$DIR/menu"
+    grep -Eq '本机源 IP +2001:db8::1' "$DIR/menu"
+    grep -Eq '目标 IP +2001:db8::2' "$DIR/menu"
+    grep -Eq '实际连接 +IPv4' "$DIR/menu"
+    grep -Eq '目标 IP +192.0.2.22' "$DIR/menu"
+    [[ $(grep -c '管理菜单' "$DIR/menu") == 2 ]]
+    strategy_info() { echo relay; }
+    probe_menu </dev/null > "$DIR/menu"
+    grep -Fq '请在最终出口机上检测' "$DIR/menu"
+)
 if bind_source 4 192.0.2.50; then exit 1; fi
 bind_source 4 ''
 jq -e '.outbounds[0].inet4_bind_address==null' "$CFG"
@@ -203,7 +226,10 @@ for path, limit in zip(sys.argv[1:], [80, 40]):
     rows = [re.match(r"^  (.+?) +([0-9]{5}) +(TCP/UDP|TCP|UDP)$", line) for line in lines]
     positions = [(m.start(2), m.start(3)) for m in rows if m]
     assert len(positions) == 6 and len(set(positions)) == 1
-    assert max(map(width, lines)) <= limit
+    # 标题两侧固定各 20 个星号，其他内容按终端宽度排版。
+    titles = [line for line in lines if line.startswith("*")]
+    assert titles and all(re.fullmatch(r"\*{20} .+ \*{20}", line) for line in titles)
+    assert max(width(line) for line in lines if line not in titles) <= limit
     for line in lines:
         m = re.match(r"^  (代理出口|服务器偏好|IPv[46]|订阅地址|HTTP 订阅|TCP 拥塞算法|默认队列) +(?=\S)", line)
         if m:

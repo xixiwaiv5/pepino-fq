@@ -39,7 +39,8 @@ grep -Fq '已启用 BBR + FQ' "$log"
 grep -Fxq 'fq_codel cubic' /etc/pepino-fq/kernel.before
 [[ $(sysctl -n net.ipv4.tcp_congestion_control) == bbr && $(sysctl -n net.core.default_qdisc) == fq ]]
 grep -Fq '10) 常用脚本' "$log"
-grep -Fq '11) 卸载' "$log"
+grep -Fq '11) 代理出口检测' "$log"
+grep -Fq '12) 卸载' "$log"
 grep -q '#ss-HK01$' /etc/pepino-fq/nodes.txt
 for option in '1) IPv4' '2) IPv6' '3) 手动输入 IP 或域名' '1) Shadowsocks' '5) AnyTLS Reality' '2) IPv6 优先' '2) aes-128-gcm' '   1) 查看节点和订阅链接' '   8) 高级设置' '   9) 服务设置'; do
     grep -Fxq "$option" "$log"
@@ -79,7 +80,7 @@ grep -Fq '/etc/pepino-fq/config.json' "$log"
 [[ $(systemctl is-active pepino-fq) == inactive ]]
 /usr/local/bin/sb > "$log" <<< $'9\n1\n9\n3\n0'
 systemctl is-active --quiet pepino-fq
-/usr/local/bin/sb > "$log" <<< '11'
+/usr/local/bin/sb > "$log" <<< '12'
 [[ $(sysctl -n net.ipv4.tcp_congestion_control) == cubic && $(sysctl -n net.core.default_qdisc) == fq_codel ]]
 [[ ! -e /etc/sysctl.d/99-zz-pepino-fq.conf ]]
 [[ ! -e /etc/pepino-fq && ! -e /usr/local/bin/pepino-fq && ! -L /usr/local/bin/sb ]]
