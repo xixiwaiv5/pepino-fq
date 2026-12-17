@@ -45,10 +45,15 @@ choose_host <<< $'3\n\n3\nexample.org' 2> "$DIR/prompt"
 if grep -Fq IPv3 "$DIR/prompt"; then exit 1; fi
 V6='' choose_host <<< $'2\n2001:db8::a'
 [[ $HOST == "$V6" ]]
-configure <<< $'\n2\n1\n\n11001\n11001\n11002\n11003\n11004\n11005'
+(
+    ss() { echo 'tcp LISTEN 0 128 *:8700 *:*'; }
+    choose_port SOCKS5 '8701 8702' <<< ''
+    [[ $PORT == 8703 ]]
+)
+configure <<< $'\n2\n1\n\n11001\n11001\n11002\n11003\n11004\n11005\n11006'
 mv "$DIR/next.json" "$CFG"
 "$BIN" check -c "$CFG"
-jq -e '[.inbounds[].listen_port]==[11001,11002,11003,11004,11005]' "$CFG"
+jq -e '[.inbounds[].listen_port]==[11001,11002,11003,11004,11005,11006]' "$CFG"
 for mode in prefer_ipv4 prefer_ipv6 ipv4_only ipv6_only ''; do
     policy "$mode" < "$CFG" > "$DIR/test.json"
     "$BIN" check -c "$DIR/test.json"
@@ -60,13 +65,14 @@ for mode in prefer_ipv4 prefer_ipv6 ipv4_only ipv6_only ''; do
 done
 set_host "$V6"
 grep -Eq '^ss://2022-blake3-aes-128-gcm:.*%3D%3D@' "$DIR/nodes.txt"
-[[ $(grep -Fc "@[$V6]:" "$DIR/nodes.txt") == 5 ]]
-[[ $(cut -d '#' -f2 "$DIR/nodes.txt") == $'ss\nhy2\ntuic\nreality\nanytls' ]]
+[[ $(grep -Fc "@[$V6]:" "$DIR/nodes.txt") == 6 ]]
+[[ $(cut -d '#' -f2 "$DIR/nodes.txt") == $'ss\nhy2\ntuic\nreality\nanytls\nsocks5' ]]
+grep -Eq '^socks5://pepino:[a-f0-9]{32}@\[2001:db8::a\]:11006#socks5$' "$DIR/nodes.txt"
 rename_nodes <<< '香港 01#A'
-[[ $(grep -Fc -- '-%E9%A6%99%E6%B8%AF%2001%23A' "$DIR/nodes.txt") == 5 ]]
+[[ $(grep -Fc -- '-%E9%A6%99%E6%B8%AF%2001%23A' "$DIR/nodes.txt") == 6 ]]
 base64 -d < "$DIR/sub.txt" | cmp - "$DIR/nodes.txt"
 set_host "$V4"
-[[ $(grep -Fc "@$V4:" "$DIR/nodes.txt") == 5 ]]
+[[ $(grep -Fc "@$V4:" "$DIR/nodes.txt") == 6 ]]
 make_relay
 bash -n "$DIR/relay.sh"
 awk '/^PEPINO_RELAY=/{sub(/^PEPINO_RELAY=/,"",$1);print $1}' "$DIR/relay.sh" | base64 -d > "$DIR/relay.json"
@@ -76,9 +82,21 @@ jq -e '.route.final=="relay" and .outbounds[0].server_port==11001' "$DIR/next.js
 rm "$DIR/relay.json"
 
 restart_checked() { return 0; }
+policy ipv4_only < "$CFG" > "$DIR/next.json"
+apply_config
+toggle_socks <<< y > /dev/null
+jq -e '(.inbounds|length)==5 and .route.rules[0].inbound==[.inbounds[].tag]' "$CFG"
+toggle_socks <<< $'y\n11006' > /dev/null
+jq -e '(.inbounds|length)==6 and .route.rules[0].inbound==[.inbounds[].tag]' "$CFG"
+policy '' < "$CFG" > "$DIR/next.json"
+apply_config
 ip() { echo '2: eth0 inet 192.0.2.21/24 scope global eth0'; }
 bind_source 4 192.0.2.21
 jq -e '.outbounds[0].inet4_bind_address=="192.0.2.21"' "$CFG"
+policy prefer_ipv4 < "$CFG" > "$DIR/next.json"
+apply_config
+COLUMNS=80 dashboard > "$DIR/status"
+grep -Eq '代理出口 +IPv4 优先 +192.0.2.21' "$DIR/status"
 if bind_source 4 192.0.2.50; then exit 1; fi
 bind_source 4 ''
 jq -e '.outbounds[0].inet4_bind_address==null' "$CFG"
@@ -134,6 +152,8 @@ COLUMNS=80 dashboard > "$DIR/status"
 grep -q '34567' "$DIR/status"
 grep -q 'cubic' "$DIR/status"
 grep -q '● 运行中' "$DIR/status"
+grep -Eq "代理出口 +IPv6 优先 +$V6" "$DIR/status"
+grep -Eq 'SOCKS5 +11006 +TCP/UDP' "$DIR/status"
 if grep -q $'\033' "$DIR/status"; then exit 1; fi
 [[ $(grep -E '^  IPv' "$DIR/status" | head -1) == *"$V6"* ]]
 (
@@ -154,7 +174,7 @@ for path, limit in zip(sys.argv[1:], [80, 40]):
     lines = Path(path).read_text(encoding="utf-8").splitlines()
     rows = [re.match(r"^  (.+?) +([0-9]{5}) +(TCP/UDP|TCP|UDP)$", line) for line in lines]
     positions = [(m.start(2), m.start(3)) for m in rows if m]
-    assert len(positions) == 5 and len(set(positions)) == 1
+    assert len(positions) == 6 and len(set(positions)) == 1
     assert max(map(width, lines)) <= limit
     for line in lines:
         m = re.match(r"^  (代理出口|服务器偏好|IPv[46]|订阅地址|HTTP 订阅|TCP 拥塞算法|默认队列) +(?=\S)", line)

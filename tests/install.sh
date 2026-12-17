@@ -8,11 +8,15 @@ printf '[Service]\nPrivateNetwork=yes\n' > /run/systemd/system/pepino-fq.service
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 # 地址族已由 loopback.sh 独立测试，这里不假设运行器具有公网 IPv6。
-bash -c "$(cat install.sh)" > "$log" 2>&1 <<< $'HK01\n3\n127.0.0.1\n\n\n\n\n\n\n\n\n\n0'
+bash -c "$(cat install.sh)" > "$log" 2>&1 <<< $'HK01\n3\n127.0.0.1\n\n\n\n\n\n\n\n\n\n\n0'
 grep -Fq 'pepino-fq 安装管理脚本 v' "$log"
 grep -Fq '依赖检查通过 · jq-' "$log"
-grep -Fq 'Reality 握手域名' "$log"
-[[ $(grep -c -- '-HK01$' /etc/pepino-fq/nodes.txt) == 5 ]]
+grep -Fxq 'Reality 握手域名  [默认 addons.mozilla.org]' "$log"
+grep -q '^请输入域名' "$log"
+grep -Fxq 'Shadowsocks 端口  [默认 8700]' "$log"
+grep -Fxq 'SOCKS5 端口  [默认 8705]' "$log"
+[[ $(grep -c '^请输入端口号' "$log") == 6 ]]
+[[ $(grep -c -- '-HK01$' /etc/pepino-fq/nodes.txt) == 6 ]]
 grep -Fq '请输入节点名称' "$log"
 grep -q '#ss-HK01$' /etc/pepino-fq/nodes.txt
 for option in '1) IPv4' '2) IPv6' '3) 手动输入 IP 或域名' '1) Shadowsocks' '5) AnyTLS Reality' '2) IPv6 优先' '2) aes-128-gcm' '   1) 查看节点和订阅链接' '   8) 高级设置' '   9) 服务设置'; do
@@ -38,6 +42,10 @@ grep -q '#ss$' /etc/pepino-fq/nodes.txt
 grep -Fq $'\033[1;32m● 运行中' "$log"
 grep -Fq $'\033[1;36m网络配置' "$log"
 systemctl is-active --quiet pepino-fq
+before=$(jq -c '[.inbounds[] | select(.type!="socks")]' /etc/pepino-fq/config.json)
+/usr/local/bin/sb > "$log" 2>&1 <<< $'8\n7\ny\n8\n7\ny\n\n0'
+[[ $(jq -c '[.inbounds[] | select(.type!="socks")]' /etc/pepino-fq/config.json) == "$before" ]]
+grep -Eq '^socks5://pepino:.*@\[::1\]:8705#socks5$' /etc/pepino-fq/nodes.txt
 /usr/local/bin/sb > "$log" <<< $'8\n0\n9\n0\n9\n2\n9\n4\n0'
 grep -Fq '指定代理使用的本机 IP' "$log"
 grep -Fq '查看状态、版本和配置路径' "$log"

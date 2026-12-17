@@ -20,6 +20,13 @@ for addr in 127.0.0.1 '[::1]'; do
 done
 grep -q ':34567 ' < <(ss -lnt)
 grep -q ':11002 ' < <(ss -lnu)
+password=$(jq -r '.inbounds[] | select(.type=="socks") | .users[0].password' "$dir/config.json")
+via_socks() {
+    curl -fsS --max-time 4 --noproxy '' --socks5 127.0.0.1:11006 "$@" "http://127.0.0.1:50001/$(<"$dir/token")"
+}
+via_socks --proxy-user "pepino:$password" | cmp - "$dir/sub.txt"
+if via_socks --proxy-user 'pepino:wrong' &>/dev/null || via_socks &>/dev/null; then exit 1; fi
+echo 'SOCKS5 正确凭据连接成功，错误密码及匿名访问被拒绝。'
 echo 'Linux 服务运行中，IPv4 / IPv6 均通过订阅内容与无效路径检查。'
 kill "$core"
 wait "$core" || true

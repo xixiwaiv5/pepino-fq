@@ -13,14 +13,20 @@ CC=net.ipv4.tcp_congestion_control
 QDISC=net.core.default_qdisc
 SERVICE=pepino-fq
 SUB=pepino-fq-sub
-SCRIPT_VERSION=0.1.0
+SCRIPT_VERSION=0.2.0
 VERSION=1.14.9
+FIRST_PORT=8700
 V4='' V6=''
-names=('' Shadowsocks Hysteria2 TUIC 'VLESS Reality' 'AnyTLS Reality')
-types=('' shadowsocks hysteria2 tuic vless anytls)
+names=('' Shadowsocks Hysteria2 TUIC 'VLESS Reality' 'AnyTLS Reality' SOCKS5)
+types=('' shadowsocks hysteria2 tuic vless anytls socks)
 
 fail() { printf '错误 · %s\n' "$*" >&2; return 1; }
 ask() { printf '%s' "$1" >&2; IFS= read -r REPLY; }
+ask_default() {
+    printf '\n%s  [默认 %s]\n' "$1" "$2" >&2
+    ask "请输入$3（回车使用默认值）> " || return 1
+    REPLY=${REPLY:-$2}
+}
 ask_choice() {
     local title=$1 prompt=$2
     shift 2
@@ -236,26 +242,26 @@ policy() {
 valid_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 )); }
 
 choose_port() {
-    local label=$1 taken=$2 busy
+    local label=$1 taken=$2 busy suggested=$FIRST_PORT
     busy=$(ss -H -lntu | awk '{sub(/^.*:/,"",$5);print $5}' | tr '\n' ' ')
+    while [[ " $taken $busy " == *" $suggested "* ]]; do
+        (( ++suggested <= 65535 )) || { fail '没有可用的默认端口。'; return 1; }
+    done
     while :; do
-        ask "$label 端口 [回车随机] "
+        ask_default "$label 端口" "$suggested" '端口号' || return 1
         PORT=$REPLY
-        if [[ ! $PORT ]]; then
-            while :; do
-                PORT=$((10000 + RANDOM))
-                [[ " $taken $busy " != *" $PORT "* ]] && break
-            done
-        fi
         if valid_port "$PORT" && [[ " $taken $busy " != *" $PORT "* ]]; then return; fi
         echo '端口无效或已占用，请重新选择。' >&2
     done
 }
 
 make_tls() {
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -sha256 -nodes -days 1825 \
+    local result
+    if ! result=$(openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -sha256 -nodes -days 1825 \
         -subj '/CN=www.bing.com' -addext 'subjectAltName=DNS:www.bing.com' \
-        -keyout "$DIR/key.pem" -out "$DIR/cert.pem"
+        -keyout "$DIR/key.pem" -out "$DIR/cert.pem" 2>&1); then
+        fail "生成证书失败：$result"
+    fi
 }
 
 make_reality() {
@@ -274,7 +280,8 @@ inbound() {
     local type=$1 port=$2 method=$3 pass uuid tls=null listen='::'
     if [[ ! -e /proc/net/if_inet6 ]]; then listen=0.0.0.0; fi
     pass=$(openssl rand -hex 16)
-    uuid=$("$BIN" generate uuid)
+    uuid=''
+    if [[ $type == tuic || $type == vless ]]; then uuid=$("$BIN" generate uuid); fi
     case $type in
         shadowsocks) if [[ $method == 2022-* ]]; then pass=$(openssl rand -base64 16); fi ;;
         hysteria2|tuic)
@@ -290,6 +297,7 @@ inbound() {
          elif $type=="tuic" then {users:[{uuid:$uuid,password:$pass}],congestion_control:"bbr",tls:$tls}
          elif $type=="vless" then {users:[{uuid:$uuid,flow:"xtls-rprx-vision"}],tls:$tls}
          elif $type=="anytls" then {users:[{name:"pepino",password:$pass}],tls:$tls}
+         elif $type=="socks" then {users:[{username:"pepino",password:$pass}]}
          else error("未知协议") end)'
 }
 
@@ -311,9 +319,10 @@ configure() {
             '2) Hysteria2' \
             '3) TUIC' \
             '4) VLESS Reality' \
-            '5) AnyTLS Reality'
-        selected=${REPLY:-1 2 3 4 5}
-        [[ $selected =~ ^[1-5]([[:space:]]+[1-5])*$ ]] || fail "无效的协议选择"
+            '5) AnyTLS Reality' \
+            '6) SOCKS5（账号密码认证，不加密）'
+        selected=${REPLY:-1 2 3 4 5 6}
+        [[ $selected =~ ^[1-6]([[:space:]]+[1-6])*$ ]] || fail "无效的协议选择"
         choose_strategy
     fi
     read -ra ids <<< "$selected"
@@ -324,9 +333,12 @@ configure() {
         case $REPLY in 2) method=aes-128-gcm ;; 1|'') ;; *) fail "无效加密方式" ;; esac
     fi
     if [[ $selected == *4* || $selected == *5* ]]; then
-        ask 'Reality 握手域名 [addons.mozilla.org] '
-        sni=${REPLY:-addons.mozilla.org}
-        valid_domain "$sni" || fail '域名无效'
+        while :; do
+            ask_default 'Reality 握手域名' 'addons.mozilla.org' '域名'
+            sni=$REPLY
+            valid_domain "$sni" && break
+            echo '域名无效，请输入不含协议和端口的域名。' >&2
+        done
         make_reality "$sni"
     fi
     if [[ $selected == *2* || $selected == *3* ]]; then make_tls; fi
@@ -386,6 +398,8 @@ links() {
             "vless://"+$user.uuid+"@"+$to+"?type=tcp&encryption=none&flow=xtls-rprx-vision&"+$reality+node_label("reality")
         elif .type=="anytls" then
             "anytls://"+($user.password|@uri)+"@"+$to+"/?"+$reality+node_label("anytls")
+        elif .type=="socks" then
+            "socks5://"+($user.username|@uri)+":"+($user.password|@uri)+"@"+$to+node_label("socks5")
         else error("不支持生成该协议链接") end' "$1"
 }
 
@@ -729,6 +743,7 @@ panel_style() {
         fi
     fi
     [[ $cols =~ ^[1-9][0-9]{1,3}$ ]] || cols=62
+    terminal_width=$cols
     if ((cols > 62)); then cols=62; fi
     if ((cols < 36)); then cols=36; fi
     panel_width=$((cols - 4))
@@ -771,15 +786,14 @@ protocol_table() {
         printf '  %-*s%s%5s%s%*s%s\n' "$name_width" "$protocol" "$gold" "$port" "$reset" "$gap" '' "$transport"
     done < <(jq -r '.inbounds[] | [
         ({"shadowsocks":"Shadowsocks","tuic":"TUIC","hysteria2":"Hysteria2",
-          "vless":"VLESS Reality","anytls":"AnyTLS Reality"}[.type] // .type),
+          "vless":"VLESS Reality","anytls":"AnyTLS Reality","socks":"SOCKS5"}[.type] // .type),
         .listen_port,
-        (if .type=="shadowsocks" then "TCP/UDP" elif .type=="tuic" or .type=="hysteria2" then "UDP" else "TCP" end)
+        (if .type=="shadowsocks" or .type=="socks" then "TCP/UDP" elif .type=="tuic" or .type=="hysteria2" then "UDP" else "TCP" end)
     ] | @tsv' "$CFG")
 }
 
 ip_line() {
-    local family=$1 addr=$2 policy=$3 suffix='' ip bound
-    bound=$(jq -r --arg k "inet${family}_bind_address" '.outbounds[]|select(.tag=="direct")|.[$k] // empty' "$CFG")
+    local family=$1 addr=$2 policy=$3 bound=$4 suffix='' ip
     if [[ $policy == ipv4_only && $family == 6 || $policy == ipv6_only && $family == 4 ]]; then
         suffix='代理禁用'
     fi
@@ -797,6 +811,9 @@ ip_line() {
 dashboard() {
     panel_style
     local state=已停止 state_color=$bad strategy label family syslabel first=4 cc queue
+    local bound4 bound6 preferred=''
+    bound4=$(jq -r '.outbounds[]|select(.tag=="direct")|.inet4_bind_address // empty' "$CFG")
+    bound6=$(jq -r '.outbounds[]|select(.tag=="direct")|.inet6_bind_address // empty' "$CFG")
     if svc active; then state=运行中; state_color=$good; fi
     strategy=$(strategy_info)
     family=$(system_family)
@@ -817,13 +834,21 @@ dashboard() {
     panel_rule
     protocol_table
     panel_rule '网络配置'
-    panel_value '代理出口    ' "$label"
-    panel_value '服务器偏好  ' "$syslabel"
-    if [[ $first == 6 ]]; then
-        ip_line 6 "$V6" "$strategy"; ip_line 4 "$V4" "$strategy"
-    else
-        ip_line 4 "$V4" "$strategy"; ip_line 6 "$V6" "$strategy"
+    case $strategy in
+        prefer_ipv4|ipv4_only) preferred=${bound4:-$V4} ;;
+        prefer_ipv6|ipv6_only) preferred=${bound6:-$V6} ;;
+    esac
+    # 窄屏放不下时，紧随策略展示首选地址，避免截断 IPv6。
+    if [[ $preferred ]] && (( 27 + ${#preferred} < terminal_width )); then
+        label+="  $accent$preferred$reset"
     fi
+    panel_value '代理出口    ' "$label"
+    if [[ $first == 6 ]]; then
+        ip_line 6 "$V6" "$strategy" "$bound6"; ip_line 4 "$V4" "$strategy" "$bound4"
+    else
+        ip_line 4 "$V4" "$strategy" "$bound4"; ip_line 6 "$V6" "$strategy" "$bound6"
+    fi
+    panel_value '服务器偏好  ' "$syslabel"
     panel_value '订阅地址    ' "$(<"$DIR/host")"
     if [[ -s $DIR/sub.port ]] && svc active "$SUB"; then
         panel_value 'HTTP 订阅   ' "已开启 · 端口 $(<"$DIR/sub.port")" "$good"
@@ -838,17 +863,45 @@ dashboard() {
     panel_rule '管理菜单'
 }
 
+configured_ports() {
+    jq -j '[.inbounds[].listen_port]|join(" ")' "$CFG"
+    if [[ -f $DIR/sub.port ]]; then printf ' %s' "$(<"$DIR/sub.port")"; fi
+}
+
 change_port() {
-    local n taken
+    local n
     jq -r '.inbounds | to_entries[] | "\(.key+1)) \(.value.type)  \(.value.listen_port)"' "$CFG"
     ask '选择协议编号 '
     n=$REPLY
     [[ $n =~ ^[1-9]$ && $n -le $(jq '.inbounds|length' "$CFG") ]] || fail '无效编号'
-    taken=$(jq -r '[.inbounds[].listen_port]|join(" ")' "$CFG")
-    if [[ -f $DIR/sub.port ]]; then taken+=" $(<"$DIR/sub.port")"; fi
-    choose_port '新' "$taken"
+    choose_port '新' "$(configured_ports)"
     jq --argjson port "$PORT" --argjson n "$n" '.inbounds[$n-1].listen_port=$port' "$CFG" > "$DIR/next.json"
     apply_config
+}
+
+toggle_socks() {
+    local entry=null
+    if jq -e 'any(.inbounds[]; .type=="socks")' "$CFG" >/dev/null; then
+        if ! jq -e 'any(.inbounds[]; .type!="socks")' "$CFG" >/dev/null; then
+            fail 'SOCKS5 是唯一协议，无法移除。'
+            return 1
+        fi
+        confirm '移除 SOCKS5 并重启服务？' || return 0
+    else
+        echo 'SOCKS5 使用账号和随机密码，连接不加密。建议限制来源 IP。'
+        confirm '添加 SOCKS5 并重启服务？' || return 0
+        choose_port SOCKS5 "$(configured_ports)"
+        entry=$(inbound socks "$PORT" '')
+    fi
+    # 单栈模式的拒绝规则需要与入站标签同步。
+    jq --argjson entry "$entry" '
+        [.inbounds[].tag] as $old |
+        .inbounds |= (if $entry==null then map(select(.type!="socks")) else .+[$entry] end) |
+        [.inbounds[].tag] as $new |
+        .route.rules |= map(if .action=="reject" and .inbound==$old and has("ip_version") and length==3
+            then .inbound=$new else . end)' "$CFG" > "$DIR/next.json"
+    apply_config
+    show_links
 }
 
 edit_config() {
@@ -946,6 +999,7 @@ menu_action() {
             echo "重新下载并安装 sing-box v$VERSION，保留配置并重启服务。"
             echo '用于修复程序，不会自动查找最新版。'
             if confirm '确定重装？'; then update_core; fi ;;
+        8.7) toggle_socks ;;
         9.1) svc start ;;
         9.2) svc stop ;;
         9.3) restart_checked ;;
@@ -974,7 +1028,8 @@ submenu() {
             menu_item 3 '生成中转机脚本'
             menu_item 4 '刷新公网 IP'
             menu_item 5 '指定代理使用的本机 IP'
-            menu_item 6 "重装 sing-box v$VERSION" ;;
+            menu_item 6 "重装 sing-box v$VERSION"
+            menu_item 7 '添加或移除 SOCKS5' ;;
         9)
             panel_rule '服务设置'
             menu_item 1 '启动服务'
