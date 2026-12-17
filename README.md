@@ -12,25 +12,30 @@
 code=$(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.github.com/repos/xixiwaiv5/pepino-fq/contents/install.sh) && bash -c "$code"
 ```
 
-启动时会显示脚本版本。首次安装会先补齐缺少的依赖，打印 `jq` 版本后再询问节点名称。如果 GitHub API 限流，或遇到旧脚本在 Reality 握手域名之后报 `jq: command not found`，可用下方固定版本 v0.1.0 重试，无需卸载。
+启动时会显示脚本版本。首次安装会先补齐缺少的依赖，打印 `jq` 版本后再询问节点名称。已安装的服务器重新执行命令会更新管理脚本，保留原有端口和密码。可在 `sb → 8 → 7` 单独添加 SOCKS5。
+
+如遇 GitHub API 限流或下载缓存，可使用固定版本 **v0.2.0**。
 
 ```bash
-code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/9c6313390935a2ce1327719817d2fc0699cffc0e/install.sh) && bash -c "$code"
+code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/9892acfd8dd0d535f439fcd2d5d28186f20a9e79/install.sh) && bash -c "$code"
 ```
 
 适用于使用 systemd 的 Debian、Ubuntu、Fedora、RHEL 系发行版和使用 OpenRC 的 Alpine。Alpine 精简系统请先执行 `apk add bash curl ca-certificates`。安装时会调用系统包管理器，并下载 [sing-box v1.14.9](https://github.com/SagerNet/sing-box/releases/tag/v1.14.9)，按架构核对 SHA-256。支持 amd64、arm64、armv7、armv6、386 和 riscv64。
 
-1. 输入节点名称，再选择节点和订阅使用的公网地址。例如输入 `香港01`，客户端将显示 `ss-香港01`、`hy2-香港01` 等。留空默认使用 `ss`、`hy2`、`tuic`、`reality`、`anytls`。自动探测会分别向 api64.ipify.org 和备用的 icanhazip.com 发出请求。NAT、端口映射和多 IP 主机请核对入站地址。
-2. 输入协议编号，例如 `1 2 4`。直接回车会安装全部五种协议。选择代理出口策略，并按提示指定端口或回车随机生成。
+1. 输入节点名称，再选择节点和订阅使用的公网地址。例如输入 `香港01`，客户端将显示 `ss-香港01`、`hy2-香港01` 等。留空默认使用 `ss`、`hy2`、`tuic`、`reality`、`anytls`、`socks5`。自动探测会分别向 api64.ipify.org 和备用的 icanhazip.com 发出请求。NAT、端口映射和多 IP 主机请核对入站地址。
+2. 输入协议编号，例如 `1 2 4`。直接回车会安装全部六种协议，包含 SOCKS5。默认端口按所选顺序从 8700 起分配，跳过已用端口。每个端口都可以在提示行手动指定。
 3. 在云安全组和防火墙放行对应端口。脚本不会更改防火墙。复制链接到兼容的客户端，后续执行 `sb` 或 `pepino-fq`。已有同名 `sb` 命令时保留原命令。
 
-| 编号 | 协议 | 放行端口 | 说明 |
+| 编号 | 协议 | 全选时的默认端口（空闲时） | 说明 |
 | --- | --- | --- | --- |
-| 1 | Shadowsocks | TCP、UDP | 可选 2022-blake3-aes-128-gcm 或 aes-128-gcm |
-| 2 | Hysteria2 | UDP | 自签证书 |
-| 3 | TUIC | UDP | 自签证书，QUIC 使用 BBR |
-| 4 | VLESS Reality | TCP | Vision 流控 |
-| 5 | AnyTLS Reality | TCP | 客户端需支持 AnyTLS 与 Reality 组合 |
+| 1 | Shadowsocks | 8700 TCP、UDP | 可选 2022-blake3-aes-128-gcm 或 aes-128-gcm |
+| 2 | Hysteria2 | 8701 UDP | 自签证书 |
+| 3 | TUIC | 8702 UDP | 自签证书，QUIC 使用 BBR |
+| 4 | VLESS Reality | 8703 TCP | Vision 流控 |
+| 5 | AnyTLS Reality | 8704 TCP | 客户端需支持 AnyTLS 与 Reality 组合 |
+| 6 | SOCKS5 | 8705 TCP，支持 UDP 转发 | 用户名 `pepino`，随机生成密码 |
+
+**SOCKS5 提醒**　[账号密码认证使用明文](https://www.rfc-editor.org/rfc/rfc1929.html#section-3)，建议只允许可信来源连接。只选 `6` 时默认端口为 8700。菜单 **1** 可查看 `socks5://用户名:密码@地址:端口`。若客户端不识别该链接，可手动填写各项。
 
 Hysteria2 和 TUIC 的分享链接使用 `insecure=1`，客户端会跳过证书验证。需要验证服务器身份时，请配置可信证书并在客户端开启验证。Reality 握手域名需从服务器可达，支持 TLS 1.3。
 
@@ -47,6 +52,8 @@ Hysteria2 和 TUIC 的分享链接使用 `insecure=1`，客户端会跳过证书
 | 8 → 5 指定代理使用的本机 IP | 例如服务器有两个 IPv4，可指定代理从其中一个发出连接。每种只有一个地址时通常无需设置。输入 0 解除绑定。地址必须有可用路由，NAT 后的公网地址由上游决定。 |
 
 菜单顶部显示当前配置的协议和端口、服务状态、代理出口和服务器偏好、公网与网卡 IP、TCP 拥塞算法与默认队列。地址族按代理偏好排序，同族优先展示绑定地址。未设置代理偏好时参考本脚本设置的系统偏好。实际连接还取决于目标、路由和网络可达性。
+
+指定 IPv4 或 IPv6 偏好后，策略后面会显示该地址族的绑定地址，未绑定时显示探测到的公网 IP。窄屏时地址另起一行。NAT 或双栈回退可能让目标网站看到不同的地址。
 
 面板按终端宽度调整列距，绿色表示运行中，红色表示已停止，黄色标出端口和内核参数。运行 `NO_COLOR=1 sb` 可关闭颜色，输出到文件时自动使用纯文本。
 
@@ -67,6 +74,7 @@ Hysteria2 和 TUIC 的分享链接使用 `insecure=1`，客户端会跳过证书
 - **8 → 3** 已选 Shadowsocks 时生成 `/etc/pepino-fq/relay.sh`。安全传输到另一台空白服务器，以 root 执行 `bash relay.sh`，建立 VLESS Reality 入站及指向本机的 SS 出站。文件含凭据，出口端口或密码变化后需同步修改中转配置。
 - **8 → 4、5** 刷新公网地址或指定代理使用的本机 IP，详见上方地址表。
 - **8 → 6** 重新下载安装脚本指定版本的 sing-box，保留配置并重启服务。适合修复程序，不会自动查找最新版。重新执行一键命令可更新管理脚本。
+- **8 → 7** 添加或移除 SOCKS5，同步刷新节点与订阅并重启服务。再次添加时会生成新密码。
 
 配置位于 `/etc/pepino-fq/config.json`，内核位于 `/usr/local/lib/pepino-fq/sing-box`。本项目独立安装，不接管其他脚本创建的服务。请避免端口冲突，勿将配置、私钥和订阅上传到仓库。
 

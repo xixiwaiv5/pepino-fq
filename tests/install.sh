@@ -46,6 +46,10 @@ before=$(jq -c '[.inbounds[] | select(.type!="socks")]' /etc/pepino-fq/config.js
 /usr/local/bin/sb > "$log" 2>&1 <<< $'8\n7\ny\n8\n7\ny\n\n0'
 [[ $(jq -c '[.inbounds[] | select(.type!="socks")]' /etc/pepino-fq/config.json) == "$before" ]]
 grep -Eq '^socks5://pepino:.*@\[::1\]:8705#socks5$' /etc/pepino-fq/nodes.txt
+# 连续切换出口、移除和添加 SOCKS5 已触发多次重启。
+# 观察服务能否保持运行，再测手动启停，避免短时间内触发 systemd 启动频率限制。
+sleep 5
+systemctl is-active --quiet pepino-fq
 /usr/local/bin/sb > "$log" <<< $'8\n0\n9\n0\n9\n2\n9\n4\n0'
 grep -Fq '指定代理使用的本机 IP' "$log"
 grep -Fq '查看状态、版本和配置路径' "$log"
