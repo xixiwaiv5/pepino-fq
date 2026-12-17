@@ -13,7 +13,7 @@ CC=net.ipv4.tcp_congestion_control
 QDISC=net.core.default_qdisc
 SERVICE=pepino-fq
 SUB=pepino-fq-sub
-SCRIPT_VERSION=0.2.3
+SCRIPT_VERSION=0.2.4
 VERSION=1.14.9
 FIRST_PORT=8700
 V4='' V6=''
@@ -427,13 +427,14 @@ rename_nodes() {
 }
 
 show_links() {
-    echo '****'
+    panel_style
+    printf '%s\n' "$panel_stars"
     cat "$DIR/nodes.txt"
     echo "Base64 订阅文件  $DIR/sub.txt"
     if [[ -s $DIR/sub.port ]]; then
         printf 'HTTP 订阅  http://%s:%s/%s\n' "$(uri_host "$(<"$DIR/host")")" "$(<"$DIR/sub.port")" "$(<"$DIR/token")"
     fi
-    echo '****'
+    printf '%s\n' "$panel_stars"
 }
 
 svc() {
@@ -746,13 +747,18 @@ panel_style() {
     fi
     [[ $cols =~ ^[1-9][0-9]{1,3}$ ]] || cols=62
     terminal_width=$cols
+    printf -v panel_stars '%*s' "$terminal_width" ''
+    panel_stars=${panel_stars// /*}
     if ((cols > 62)); then cols=62; fi
     if ((cols < 36)); then cols=36; fi
     panel_width=$((cols - 4))
 }
 
 panel_title() {
-    printf '  ***%s%s%s***\n' "$accent" "$1" "$reset"
+    # 四个汉字占八列，标题左右各留一格。
+    local padding=$((terminal_width - 10))
+    local left=$((padding / 2)) right=$((padding - padding / 2))
+    printf '%s %s%s%s %s\n' "${panel_stars:0:left}" "$accent" "$1" "$reset" "${panel_stars:0:right}"
 }
 
 panel_value() {
