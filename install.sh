@@ -13,7 +13,7 @@ CC=net.ipv4.tcp_congestion_control
 QDISC=net.core.default_qdisc
 SERVICE=pepino-fq
 SUB=pepino-fq-sub
-SCRIPT_VERSION=0.4.4
+SCRIPT_VERSION=0.4.5
 VERSION=1.14.9
 FIRST_PORT=8700
 V4='' V6=''
@@ -88,11 +88,23 @@ dependencies() {
     fi
 }
 
-download_core() {
-    local arch hash file tmp
-    case $(uname -m) in
-        x86_64) arch=amd64; hash=24cadd90f6907ea0c5786a7dd61a3bfc1aa6b6fd0c4455fcf8737b57f6018f33 ;;
-        aarch64|arm64) arch=arm64; hash=4b5430e10694163a03abe0781213a4e1d9120394c21b65edcd6337d1b3a0d505 ;;
+download_core() (
+    local arch hash file tmp machine
+    machine=$(uname -m)
+    # v1.14.9 的 amd64、arm64 默认包需要 glibc 加载器，Alpine 使用 musl。
+    case $machine in
+        x86_64)
+            if [[ -f /etc/alpine-release || ! -x /lib64/ld-linux-x86-64.so.2 ]]; then
+                arch=amd64-musl; hash=c2fb424dcdea87e0e17df60dfc87d42bed3e729c8b5ef01d3343c26ac3509f71
+            else
+                arch=amd64; hash=24cadd90f6907ea0c5786a7dd61a3bfc1aa6b6fd0c4455fcf8737b57f6018f33
+            fi ;;
+        aarch64|arm64)
+            if [[ -f /etc/alpine-release || ! -x /lib/ld-linux-aarch64.so.1 ]]; then
+                arch=arm64-musl; hash=798cc2578d0dc756e7f0326dad9c9ec50dcfe9257cbfcda3c2cb09899e66ed06
+            else
+                arch=arm64; hash=4b5430e10694163a03abe0781213a4e1d9120394c21b65edcd6337d1b3a0d505
+            fi ;;
         armv7*) arch=armv7; hash=10c9e594182f92185281fd7c860d50541ccbff7c2b95bfb141e7c006ab8a3cba ;;
         armv6*) arch=armv6; hash=3328a6a92a3b9a35f94a39977b688561070958a7666cfb44c9b7be55767f486d ;;
         i?86) arch=386; hash=b398d04fd8a63041278f01994c86394a2daf5f66cdabfded2887ea25a01e74ad ;;
@@ -100,16 +112,23 @@ download_core() {
         *) fail "当前 CPU 架构暂未支持"; return 1 ;;
     esac
     file=sing-box-$VERSION-linux-$arch
-    tmp=$(mktemp -d "$DIR/core.XXXXXX")
+    tmp=$(mktemp -d "$DIR/core.XXXXXX") || return 1
+    trap 'rm -rf -- "$tmp"' EXIT
     printf '下载 sing-box %s (%s) 并校验 SHA-256\n' "$VERSION" "$arch"
-    curl -fLsS --retry 3 --proto '=https' --proto-redir '=https' \
-        "https://github.com/SagerNet/sing-box/releases/download/v$VERSION/$file.tar.gz" -o "$tmp/core.tgz"
-    printf '%s  %s\n' "$hash" "$tmp/core.tgz" | sha256sum -c -
-    tar -xzf "$tmp/core.tgz" -C "$tmp" "$file/sing-box"
-    mkdir -p "${BIN%/*}"
-    install -m 755 "$tmp/$file/sing-box" "$BIN.new"
-    rm -rf -- "$tmp"
-}
+    curl -q -fLsS --retry 3 --proto '=https' --proto-redir '=https' \
+        "https://github.com/SagerNet/sing-box/releases/download/v$VERSION/$file.tar.gz" -o "$tmp/core.tgz" || return 1
+    printf '%s  %s\n' "$hash" "$tmp/core.tgz" | sha256sum -c - || return 1
+    tar -xzf "$tmp/core.tgz" -C "$tmp" "$file/sing-box" || return 1
+    rm -f "$tmp/core.tgz"
+    mkdir -p "${BIN%/*}" || return 1
+    install -m 755 "$tmp/$file/sing-box" "$BIN.new" || return 1
+    if ! "$BIN.new" version >/dev/null; then
+        rm -f "$BIN.new"
+        fail "sing-box $VERSION ($arch) 无法在 $machine 上启动，请检查系统加载器和安装目录执行权限。"
+        return 1
+    fi
+    echo "[INFO] sing-box 启动检查通过 · $arch"
+)
 
 # 只接受普通十进制 IPv4 和无作用域的 IPv6。拒绝外部查询返回的 HTML 等内容。
 valid_ip() {
