@@ -134,30 +134,21 @@ refresh_ips() {
     rm -rf -- "$tmp"
 }
 
-# 将菜单编号转换成 IP 版本，同时兼容旧版的 4、6。
-read_ip_choice() {
-    ask_choice "$@" || return 1
-    case $REPLY in
-        1) REPLY=4 ;;
-        2) REPLY=6 ;;
-    esac
-}
-
 choose_host() {
-    local family addr
+    local choice family addr
     printf '公网 IPv4  %s\n公网 IPv6  %s\n' "${V4:-未探测到}" "${V6:-未探测到}" >&2
     while :; do
-        read_ip_choice '订阅和节点地址' '请选择 [回车自动]' \
+        ask_choice '订阅和节点地址' '请选择 [回车自动]' \
             '1) IPv4' \
             '2) IPv6' \
             '3) 手动输入 IP 或域名' || return 1
-        family=$REPLY
-        if [[ -z $family ]]; then
-            if [[ $V4 ]]; then family=4; elif [[ $V6 ]]; then family=6; else family=3; fi
+        choice=$REPLY
+        if [[ -z $choice ]]; then
+            if [[ $V4 ]]; then choice=1; elif [[ $V6 ]]; then choice=2; else choice=3; fi
         fi
-        case $family in
-            4) addr=$V4 ;;
-            6) addr=$V6 ;;
+        case $choice in
+            1) family=4; addr=$V4 ;;
+            2) family=6; addr=$V6 ;;
             3)
                 ask '输入 IP 或域名，不含端口 [回车返回] ' || return 1
                 [[ -n $REPLY ]] || continue
@@ -170,7 +161,7 @@ choose_host() {
             addr=$REPLY
         fi
         addr=${addr#\[}; addr=${addr%\]}
-        if [[ $family == 3 ]]; then
+        if [[ $choice == 3 ]]; then
             if ! valid_domain "$addr" && ! valid_ip 4 "$addr" && ! valid_ip 6 "$addr"; then
                 echo '地址无效，请输入 IP 或域名，不要包含协议和端口。' >&2
                 continue
@@ -343,20 +334,17 @@ ask_node_name() {
 }
 
 links() {
-    local host pub='' name='' prefix=''
+    local host pub='' name=''
     host=$(uri_host "$2")
     if [[ -f $DIR/public.key ]]; then pub=$(<"$DIR/public.key"); fi
     if (( $# >= 3 )); then
         name=$3
     elif [[ -f $DIR/node_name ]]; then
         name=$(<"$DIR/node_name")
-    elif [[ -f $DIR/installed ]]; then
-        # 旧版安装在首次主动改名前保留原有节点名。
-        prefix=pepino-
     fi
-    jq -er --arg host "$host" --arg pub "$pub" --arg name "$name" --arg prefix "$prefix" '
+    jq -er --arg host "$host" --arg pub "$pub" --arg name "$name" '
         def node_label($protocol):
-            "#" + (($prefix + $protocol + (if $name=="" then "" else "-" + $name end)) | @uri);
+            "#" + (($protocol + (if $name=="" then "" else "-" + $name end)) | @uri);
         .inbounds[] |
         ($host+":"+(.listen_port|tostring)) as $to |
         .users[0] as $user |
@@ -372,7 +360,7 @@ links() {
         elif .type=="tuic" then
             "tuic://"+$user.uuid+":"+($user.password|@uri)+"@"+$to+"/?sni=www.bing.com&alpn=h3&congestion_control=bbr&insecure=1"+node_label("tuic")
         elif .type=="vless" then
-            "vless://"+$user.uuid+"@"+$to+"?type=tcp&encryption=none&flow=xtls-rprx-vision&"+$reality+node_label(if $prefix=="" then "reality" else "vless" end)
+            "vless://"+$user.uuid+"@"+$to+"?type=tcp&encryption=none&flow=xtls-rprx-vision&"+$reality+node_label("reality")
         elif .type=="anytls" then
             "anytls://"+($user.password|@uri)+"@"+$to+"/?"+$reality+node_label("anytls")
         else error("不支持生成该协议链接") end' "$1"
@@ -610,11 +598,17 @@ system_menu() {
     getconf GNU_LIBC_VERSION >/dev/null 2>&1 || { fail "仅 glibc 支持 gai.conf，当前系统请用代理出口菜单。"; return 1; }
     echo '服务器自己下载文件、更新软件时，优先用哪种 IP？'
     echo '仅影响遵循系统地址排序的程序，已运行的程序可能需要重启。'
-    read_ip_choice '服务器自身上网偏好' '请选择 [回车取消]' \
+    ask_choice '服务器自身上网偏好' '请选择 [回车取消]' \
         '1) IPv4 优先' \
         '2) IPv6 优先' \
         '0) 恢复默认'
-    case $REPLY in 4|6|0) set_system "$REPLY" ;; '') return 0 ;; *) fail '请输入 1、2 或 0。' ;; esac
+    case $REPLY in
+        1) set_system 4 ;;
+        2) set_system 6 ;;
+        0) set_system 0 ;;
+        '') return 0 ;;
+        *) fail '请输入 1、2 或 0。' ;;
+    esac
 }
 
 kernel_pair() {
@@ -680,12 +674,16 @@ source_menu() {
     [[ $(strategy_info) != relay ]] || fail '请在出口机上设置。'
     echo '同一台服务器有多个 IPv4 或多个 IPv6 时，可指定代理从哪个本机地址发出连接。'
     echo '每种只有一个地址时，通常不用设置。'
-    read_ip_choice '绑定代理出口源地址' '请选择 [回车取消]' \
+    local family
+    ask_choice '绑定代理出口源地址' '请选择 [回车取消]' \
         '1) IPv4' \
         '2) IPv6'
-    local family=$REPLY
-    [[ $family ]] || return 0
-    [[ $family == 4 || $family == 6 ]] || { fail '请输入 1 或 2。'; return 1; }
+    case $REPLY in
+        1) family=4 ;;
+        2) family=6 ;;
+        '') return 0 ;;
+        *) fail '请输入 1 或 2。'; return 1 ;;
+    esac
     local_ips "$family"
     ask '输入上方完整 IP，输入 0 解除绑定 [取消] '
     [[ $REPLY ]] || return 0

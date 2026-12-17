@@ -31,16 +31,14 @@ for bad in 1.1.1.999 08.1.1.0 1.2.3 0:0:0:0:0:0:0:0:0 'a::b::c' '2001:::a' '<htm
 done
 for bad in 0 01 65536 1a '-2' '1+1'; do if valid_port "$bad"; then exit 1; fi; done
 valid_port 65535
-for choice in 1 4 ''; do
+for choice in 1 ''; do
     choose_host <<< "$choice"
     [[ $HOST == "$V4" ]]
 done
-for choice in 2 6; do
-    choose_host <<< "$choice"
-    [[ $HOST == "$V6" ]]
-done
-choose_host <<< $'9\n1' 2> "$DIR/prompt"
-grep -Fq '无效编号' "$DIR/prompt"
+choose_host <<< '2'
+[[ $HOST == "$V6" ]]
+choose_host <<< $'4\n6\n9\n1' 2> "$DIR/prompt"
+[[ $(grep -c '无效编号' "$DIR/prompt") == 3 ]]
 [[ $HOST == "$V4" ]]
 choose_host <<< $'3\n\n3\nexample.org' 2> "$DIR/prompt"
 [[ $HOST == example.org ]]
@@ -64,9 +62,6 @@ set_host "$V6"
 grep -Eq '^ss://2022-blake3-aes-128-gcm:.*%3D%3D@' "$DIR/nodes.txt"
 [[ $(grep -Fc "@[$V6]:" "$DIR/nodes.txt") == 5 ]]
 [[ $(cut -d '#' -f2 "$DIR/nodes.txt") == $'ss\nhy2\ntuic\nreality\nanytls' ]]
-touch "$DIR/installed"
-set_host "$V6"
-grep -q '#pepino-vless$' "$DIR/nodes.txt"
 rename_nodes <<< '香港 01#A'
 [[ $(grep -Fc -- '-%E9%A6%99%E6%B8%AF%2001%23A' "$DIR/nodes.txt") == 5 ]]
 base64 -d < "$DIR/sub.txt" | cmp - "$DIR/nodes.txt"
@@ -98,6 +93,14 @@ cmp "$CFG" "$DIR/before"
 echo '模拟服务启动失败，已验证回退。'
 
 echo '# keep me' > "$GAI"
+(
+    getconf() { return 0; }
+    for choice in 4 6; do
+        if system_menu <<< "$choice"; then exit 1; fi
+        if source_menu <<< "$choice"; then exit 1; fi
+    done
+)
+[[ $(<"$GAI") == '# keep me' ]]
 set_system 6
 [[ $(system_family) == 6 ]]
 set_system 4
