@@ -13,7 +13,7 @@ CC=net.ipv4.tcp_congestion_control
 QDISC=net.core.default_qdisc
 SERVICE=pepino-fq
 SUB=pepino-fq-sub
-SCRIPT_VERSION=0.4.1
+SCRIPT_VERSION=0.4.2
 VERSION=1.14.9
 FIRST_PORT=8700
 V4='' V6=''
@@ -1048,6 +1048,45 @@ save_cli() {
     fi
 }
 
+# 仅在成功替换管理脚本后返回成功，交给主菜单重新执行。
+install_cli_update() (
+    local tmp version
+    local -a fetch=(curl -q -fsSL --proto '=https' --proto-redir '=https'
+        --connect-timeout 10 --max-time 45 --retry 1)
+    echo "当前脚本 v$SCRIPT_VERSION，正在检查更新…"
+    tmp=$(mktemp "$CLI.update.XXXXXX") || return 1
+    trap 'rm -f -- "$tmp"' EXIT
+    if ! "${fetch[@]}" -H 'Accept: application/vnd.github.raw+json' -o "$tmp" \
+        'https://api.github.com/repos/xixiwaiv5/pepino-fq/contents/install.sh?ref=main' &&
+       ! "${fetch[@]}" -o "$tmp" 'https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/main/install.sh'; then
+        fail '下载失败，已保留当前脚本。'
+        return 1
+    fi
+    version=$(sed -n 's/^SCRIPT_VERSION=//p' "$tmp")
+    if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+        [[ $(head -n 1 "$tmp") != '#!/usr/bin/env bash' ]] ||
+        [[ $(tail -n 1 "$tmp") != '# end pepino-fq' ]] ||
+        ! grep -Fxq '# pepino-fq · https://github.com/xixiwaiv5/pepino-fq' "$tmp" ||
+        ! bash -n "$tmp"; then
+        fail '下载内容或脚本语法异常，已保留当前脚本。'
+        return 1
+    fi
+    if [[ $(sha256sum < "$tmp") == "$(sha256sum < "$CLI")" ]]; then
+        echo "已是最新脚本 v$SCRIPT_VERSION。"
+        return 1
+    fi
+    if ! jq -en --arg new "$version" --arg current "$SCRIPT_VERSION" \
+        'def parts: split(".") | map(tonumber); ($new|parts) >= ($current|parts)' >/dev/null; then
+        fail "下载版本 v$version 低于当前版本，已取消更新。"
+        return 1
+    fi
+    if ! chmod 755 "$tmp" || ! mv -f "$tmp" "$CLI"; then
+        fail '无法替换管理脚本，请检查目录权限。'
+        return 1
+    fi
+    echo "管理脚本已更新至 v$version，正在打开新版菜单。"
+)
+
 update_core() {
     download_core
     "$BIN.new" check -c "$CFG"
@@ -1132,14 +1171,14 @@ menu_action() {
             echo '用于修复程序，不会自动查找最新版。'
             if confirm '确定重装？'; then update_core; fi ;;
         11.7) toggle_socks ;;
-        12) uninstall ;;
+        13) uninstall ;;
         *) echo '请输入菜单编号。' ;;
     esac
 }
 
 menu_item() {
     local color=$accent
-    if [[ $1 == 12 ]]; then color=$bad; fi
+    if [[ $1 == 13 ]]; then color=$bad; fi
     printf '  %s%2d)%s %s\n' "$color" "$1" "$reset" "$2"
 }
 
@@ -1187,12 +1226,16 @@ menu() {
         menu_item 9 '服务设置'
         menu_item 10 '常用脚本'
         menu_item 11 '高级设置'
-        menu_item 12 '卸载'
+        menu_item 12 '更新脚本'
+        menu_item 13 '卸载'
         menu_item 0 '退出'
         ask "  ${strong}请选择${reset} " || break
         choice=$REPLY
         case $choice in
             0) break ;;
+            12)
+                if install_cli_update; then exec "$CLI"; fi
+                continue ;;
             9|10|11)
                 submenu "$choice" || break
                 [[ -n $REPLY && $REPLY != 0 ]] || continue
@@ -1269,3 +1312,4 @@ main() {
 }
 
 if [[ -z ${BASH_SOURCE[0]:-} || ${BASH_SOURCE[0]:-} == "$0" ]]; then main "$@"; fi
+# end pepino-fq
