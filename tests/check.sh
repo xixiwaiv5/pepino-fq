@@ -31,7 +31,21 @@ for bad in 1.1.1.999 08.1.1.0 1.2.3 0:0:0:0:0:0:0:0:0 'a::b::c' '2001:::a' '<htm
 done
 for bad in 0 01 65536 1a '-2' '1+1'; do if valid_port "$bad"; then exit 1; fi; done
 valid_port 65535
-choose_host <<< '6'
+for choice in 1 4 ''; do
+    choose_host <<< "$choice"
+    [[ $HOST == "$V4" ]]
+done
+for choice in 2 6; do
+    choose_host <<< "$choice"
+    [[ $HOST == "$V6" ]]
+done
+choose_host <<< $'9\n1' 2> "$DIR/prompt"
+grep -Fq '无效编号' "$DIR/prompt"
+[[ $HOST == "$V4" ]]
+choose_host <<< $'3\n\n3\nexample.org' 2> "$DIR/prompt"
+[[ $HOST == example.org ]]
+if grep -Fq IPv3 "$DIR/prompt"; then exit 1; fi
+V6='' choose_host <<< $'2\n2001:db8::a'
 [[ $HOST == "$V6" ]]
 configure <<< $'\n2\n1\n\n11001\n11001\n11002\n11003\n11004\n11005'
 mv "$DIR/next.json" "$CFG"

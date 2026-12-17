@@ -11,7 +11,7 @@ trap 'rm -f "$log"' EXIT
 bash -c "$(cat install.sh)" > "$log" 2>&1 <<< $'HK01\n3\n127.0.0.1\n1\n0\n1\n\n0'
 grep -Fq '请输入节点名称' "$log"
 grep -q '#ss-HK01$' /etc/pepino-fq/nodes.txt
-for option in '4) IPv4' '1) Shadowsocks' '5) AnyTLS Reality' '2) IPv6 优先' '2) aes-128-gcm' '   1) 查看节点和订阅链接' '   8) 高级设置' '   9) 服务设置'; do
+for option in '1) IPv4' '2) IPv6' '3) 手动输入 IP 或域名' '1) Shadowsocks' '5) AnyTLS Reality' '2) IPv6 优先' '2) aes-128-gcm' '   1) 查看节点和订阅链接' '   8) 高级设置' '   9) 服务设置'; do
     grep -Fxq "$option" "$log"
 done
 if grep -Eq '启动服务|停止服务|重启服务|开关 HTTP 订阅|编辑配置并检查|生成中转机脚本|刷新公网 IP|指定代理使用的本机 IP|重装 sing-box' "$log"; then

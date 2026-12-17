@@ -134,14 +134,23 @@ refresh_ips() {
     rm -rf -- "$tmp"
 }
 
+# 将菜单编号转换成 IP 版本，同时兼容旧版的 4、6。
+read_ip_choice() {
+    ask_choice "$@" || return 1
+    case $REPLY in
+        1) REPLY=4 ;;
+        2) REPLY=6 ;;
+    esac
+}
+
 choose_host() {
     local family addr
     printf '公网 IPv4  %s\n公网 IPv6  %s\n' "${V4:-未探测到}" "${V6:-未探测到}" >&2
     while :; do
-        ask_choice '订阅和节点地址' '请选择 [回车自动]' \
-            '4) IPv4' \
-            '6) IPv6' \
-            '3) 手动输入 IP 或域名'
+        read_ip_choice '订阅和节点地址' '请选择 [回车自动]' \
+            '1) IPv4' \
+            '2) IPv6' \
+            '3) 手动输入 IP 或域名' || return 1
         family=$REPLY
         if [[ -z $family ]]; then
             if [[ $V4 ]]; then family=4; elif [[ $V6 ]]; then family=6; else family=3; fi
@@ -149,15 +158,26 @@ choose_host() {
         case $family in
             4) addr=$V4 ;;
             6) addr=$V6 ;;
-            3) ask '输入可从客户端访问的地址（不含端口） '; addr=$REPLY ;;
-            *) continue ;;
+            3)
+                ask '输入 IP 或域名，不含端口 [回车返回] ' || return 1
+                [[ -n $REPLY ]] || continue
+                addr=$REPLY ;;
+            *) echo '无效编号，请输入 1、2、3，或按回车自动选择。' >&2; continue ;;
         esac
-        if [[ ! $addr ]]; then ask "请输入公网 IPv$family 地址 "; addr=$REPLY; fi
+        if [[ ! $addr ]]; then
+            ask "未探测到公网 IPv$family，请手动输入地址 [回车返回] " || return 1
+            [[ -n $REPLY ]] || continue
+            addr=$REPLY
+        fi
         addr=${addr#\[}; addr=${addr%\]}
         if [[ $family == 3 ]]; then
-            valid_domain "$addr" || valid_ip 4 "$addr" || valid_ip 6 "$addr" || continue
-        else
-            valid_ip "$family" "$addr" || continue
+            if ! valid_domain "$addr" && ! valid_ip 4 "$addr" && ! valid_ip 6 "$addr"; then
+                echo '地址无效，请输入 IP 或域名，不要包含协议和端口。' >&2
+                continue
+            fi
+        elif ! valid_ip "$family" "$addr"; then
+            echo "地址无效，请输入正确的 IPv$family 地址。" >&2
+            continue
         fi
         HOST=$addr
         break
@@ -590,11 +610,11 @@ system_menu() {
     getconf GNU_LIBC_VERSION >/dev/null 2>&1 || { fail "仅 glibc 支持 gai.conf，当前系统请用代理出口菜单。"; return 1; }
     echo '服务器自己下载文件、更新软件时，优先用哪种 IP？'
     echo '仅影响遵循系统地址排序的程序，已运行的程序可能需要重启。'
-    ask_choice '服务器自身上网偏好' '请选择 [回车取消]' \
-        '4) IPv4 优先' \
-        '6) IPv6 优先' \
+    read_ip_choice '服务器自身上网偏好' '请选择 [回车取消]' \
+        '1) IPv4 优先' \
+        '2) IPv6 优先' \
         '0) 恢复默认'
-    case $REPLY in 4|6|0) set_system "$REPLY" ;; esac
+    case $REPLY in 4|6|0) set_system "$REPLY" ;; '') return 0 ;; *) fail '请输入 1、2 或 0。' ;; esac
 }
 
 kernel_pair() {
@@ -660,11 +680,12 @@ source_menu() {
     [[ $(strategy_info) != relay ]] || fail '请在出口机上设置。'
     echo '同一台服务器有多个 IPv4 或多个 IPv6 时，可指定代理从哪个本机地址发出连接。'
     echo '每种只有一个地址时，通常不用设置。'
-    ask_choice '绑定代理出口源地址' '请选择 [回车取消]' \
-        '4) IPv4' \
-        '6) IPv6'
+    read_ip_choice '绑定代理出口源地址' '请选择 [回车取消]' \
+        '1) IPv4' \
+        '2) IPv6'
     local family=$REPLY
-    [[ $family == 4 || $family == 6 ]] || return 0
+    [[ $family ]] || return 0
+    [[ $family == 4 || $family == 6 ]] || { fail '请输入 1 或 2。'; return 1; }
     local_ips "$family"
     ask '输入上方完整 IP，输入 0 解除绑定 [取消] '
     [[ $REPLY ]] || return 0
