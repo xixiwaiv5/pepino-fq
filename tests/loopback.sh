@@ -21,3 +21,47 @@ done
 grep -q ':34567 ' < <(ss -lnt)
 grep -q ':11002 ' < <(ss -lnu)
 echo 'Linux 服务运行中，IPv4 / IPv6 均通过订阅内容与无效路径检查。'
+kill "$core"
+wait "$core" || true
+
+# 在同一端口分别启动 IPv4 和 IPv6 回显服务。用双栈测试域名核实实际连接。
+python3 - <<'PY' &
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import socket, threading
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(self.server.server_address[0].encode())
+
+v4 = HTTPServer(("127.0.0.1", 50003), Handler)
+threading.Thread(target=v4.serve_forever, daemon=True).start()
+HTTPServer.address_family = socket.AF_INET6
+HTTPServer(("::1", 50003), Handler).serve_forever()
+PY
+target=$!
+trap 'kill "$target" "$web" "$core" 2>/dev/null || true' EXIT
+source ./install.sh
+jq '.dns.servers=[{type:"hosts",tag:"local",predefined:{"dual.test":["127.0.0.1","::1"]}}] |
+    .inbounds=[{type:"http",tag:"test",listen:"127.0.0.1",listen_port:50002}]' "$dir/config.json" > "$dir/dual.json"
+via_proxy() {
+    curl -fsS --max-time 4 --noproxy '' -x http://127.0.0.1:50002 "http://$1:50003/"
+}
+for mode in prefer_ipv4 prefer_ipv6 ipv4_only ipv6_only; do
+    policy "$mode" < "$dir/dual.json" > "$dir/probe.json"
+    "$bin" run -c "$dir/probe.json" &
+    core=$!
+    sleep 1
+    actual=$(via_proxy dual.test)
+    echo "$mode -> $actual"
+    if [[ $mode == *4* ]]; then
+        [[ $actual == 127.0.0.1 ]]
+    else
+        [[ $actual == ::1 ]]
+    fi
+    if [[ $mode == ipv4_only ]] && via_proxy '[::1]' 2>/dev/null; then exit 1; fi
+    if [[ $mode == ipv6_only ]] && via_proxy 127.0.0.1 2>/dev/null; then exit 1; fi
+    kill "$core"
+    wait "$core" || true
+done
