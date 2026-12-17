@@ -13,7 +13,7 @@ CC=net.ipv4.tcp_congestion_control
 QDISC=net.core.default_qdisc
 SERVICE=pepino-fq
 SUB=pepino-fq-sub
-SCRIPT_VERSION=0.4.0
+SCRIPT_VERSION=0.4.1
 VERSION=1.14.9
 FIRST_PORT=8700
 V4='' V6=''
@@ -1115,15 +1115,7 @@ menu_action() {
             esac ;;
         6) change_port ;;
         7) rename_nodes ;;
-        8.1) toggle_subscription ;;
-        8.2) edit_config ;;
-        8.3) make_relay ;;
-        8.5) source_menu ;;
-        8.6)
-            echo "重新下载并安装 sing-box v$VERSION，保留配置并重启服务。"
-            echo '用于修复程序，不会自动查找最新版。'
-            if confirm '确定重装？'; then update_core; fi ;;
-        8.7) toggle_socks ;;
+        8) probe_menu ;;
         9.1) svc start ;;
         9.2) svc stop ;;
         9.3) restart_checked ;;
@@ -1131,7 +1123,15 @@ menu_action() {
             echo "配置文件  $CFG"
             "$BIN" version
             svc status || [[ $? == 3 ]] ;;
-        11) probe_menu ;;
+        11.1) toggle_subscription ;;
+        11.2) edit_config ;;
+        11.3) make_relay ;;
+        11.5) source_menu ;;
+        11.6)
+            echo "重新下载并安装 sing-box v$VERSION，保留配置并重启服务。"
+            echo '用于修复程序，不会自动查找最新版。'
+            if confirm '确定重装？'; then update_core; fi ;;
+        11.7) toggle_socks ;;
         12) uninstall ;;
         *) echo '请输入菜单编号。' ;;
     esac
@@ -1146,7 +1146,7 @@ menu_item() {
 submenu() {
     echo
     case $1 in
-        8)
+        11)
             panel_title '高级设置'
             menu_item 1 '开关 HTTP 订阅'
             menu_item 2 '编辑配置并检查'
@@ -1183,17 +1183,17 @@ menu() {
         menu_item 5 '启用或恢复 BBR + FQ'
         menu_item 6 '修改协议端口'
         menu_item 7 '修改节点名称'
-        menu_item 8 '高级设置'
+        menu_item 8 '代理出口检测'
         menu_item 9 '服务设置'
         menu_item 10 '常用脚本'
-        menu_item 11 '代理出口检测'
+        menu_item 11 '高级设置'
         menu_item 12 '卸载'
         menu_item 0 '退出'
         ask "  ${strong}请选择${reset} " || break
         choice=$REPLY
         case $choice in
             0) break ;;
-            8|9|10)
+            9|10|11)
                 submenu "$choice" || break
                 [[ -n $REPLY && $REPLY != 0 ]] || continue
                 if [[ $choice == 10 ]]; then
@@ -1204,7 +1204,7 @@ menu() {
                 fi
                 choice="$choice.$REPLY"
                 # 公网地址需要留在主进程，供下一次面板渲染和地址选择使用。
-                if [[ $choice == 8.4 ]]; then refresh_ips; continue; fi ;;
+                if [[ $choice == 11.4 ]]; then refresh_ips; continue; fi ;;
         esac
         # 子进程内保留 errexit，单项操作失败不退出整个管理面板。
         set +e

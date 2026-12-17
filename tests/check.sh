@@ -112,7 +112,7 @@ grep -Eq '代理出口 +IPv4 优先 +192.0.2.21' "$DIR/status"
             *) return 1 ;;
         esac
     }
-    menu <<< $'11\nhttps://dual.test/\nfail.test\nDUAL.test\nv4.test\n\n0' > "$DIR/menu"
+    menu <<< $'8\nhttps://dual.test/\nfail.test\nDUAL.test\nv4.test\n\n0' > "$DIR/menu"
     grep -Fq '请输入完整域名' "$DIR/menu"
     grep -Eq '出口策略 +IPv4 优先' "$DIR/menu"
     grep -Eq '实际连接 +IPv6' "$DIR/menu"

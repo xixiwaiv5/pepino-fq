@@ -39,10 +39,10 @@ grep -Fq '已启用 BBR + FQ' "$log"
 grep -Fxq 'fq_codel cubic' /etc/pepino-fq/kernel.before
 [[ $(sysctl -n net.ipv4.tcp_congestion_control) == bbr && $(sysctl -n net.core.default_qdisc) == fq ]]
 grep -Fq '10) 常用脚本' "$log"
-grep -Fq '11) 代理出口检测' "$log"
+grep -Fq '11) 高级设置' "$log"
 grep -Fq '12) 卸载' "$log"
 grep -q '#ss-HK01$' /etc/pepino-fq/nodes.txt
-for option in '1) IPv4' '2) IPv6' '3) 手动输入 IP 或域名' '1) Shadowsocks' '5) AnyTLS Reality' '2) IPv6 优先' '2) aes-128-gcm' '   1) 查看节点和订阅链接' '   8) 高级设置' '   9) 服务设置'; do
+for option in '1) IPv4' '2) IPv6' '3) 手动输入 IP 或域名' '1) Shadowsocks' '5) AnyTLS Reality' '2) IPv6 优先' '2) aes-128-gcm' '   1) 查看节点和订阅链接' '   8) 代理出口检测' '   9) 服务设置'; do
     grep -Fxq "$option" "$log"
 done
 if grep -Eq '启动服务|停止服务|重启服务|开关 HTTP 订阅|编辑配置并检查|生成中转机脚本|刷新公网 IP|指定代理使用的本机 IP|重装 sing-box' "$log"; then
@@ -66,14 +66,14 @@ grep -Fq $'\033[1;32m● 运行中' "$log"
 grep -Fq $'\033[1;36m网络配置' "$log"
 systemctl is-active --quiet pepino-fq
 before=$(jq -c '[.inbounds[] | select(.type!="socks")]' /etc/pepino-fq/config.json)
-/usr/local/bin/sb > "$log" 2>&1 <<< $'8\n7\ny\n8\n7\ny\n\n0'
+/usr/local/bin/sb > "$log" 2>&1 <<< $'11\n7\ny\n11\n7\ny\n\n0'
 [[ $(jq -c '[.inbounds[] | select(.type!="socks")]' /etc/pepino-fq/config.json) == "$before" ]]
 grep -Eq '^socks5://pepino:.*@\[::1\]:8705#socks5$' /etc/pepino-fq/nodes.txt
 # 连续切换出口、移除和添加 SOCKS5 已触发多次重启。
 # 观察服务能否保持运行，再测手动启停，避免短时间内触发 systemd 启动频率限制。
 sleep 5
 systemctl is-active --quiet pepino-fq
-/usr/local/bin/sb > "$log" <<< $'8\n0\n9\n0\n9\n2\n9\n4\n0'
+/usr/local/bin/sb > "$log" <<< $'11\n0\n9\n0\n9\n2\n9\n4\n0'
 grep -Fq '指定代理使用的本机 IP' "$log"
 grep -Fq '查看状态、版本和配置路径' "$log"
 grep -Fq '/etc/pepino-fq/config.json' "$log"
