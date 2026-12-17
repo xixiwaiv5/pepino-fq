@@ -1,87 +1,168 @@
-# pepino-fq
+<h1 align="center">pepino-fq</h1>
 
-[![Linux 测试](https://github.com/xixiwaiv5/pepino-fq/actions/workflows/check.yml/badge.svg)](https://github.com/xixiwaiv5/pepino-fq/actions/workflows/check.yml)
+<p align="center">面向小内存 Linux VPS 的 sing-box 部署脚本，支持六种协议、双栈出口和 BBR + FQ。</p>
 
-面向小内存 Linux VPS 的 sing-box 一键部署脚本。可多选协议，独立设置订阅地址、代理出口和服务器地址优先级。日常管理使用 `sb`，无需运行 Web 面板。
+<p align="center">
+  <a href="./install.sh">脚本 v0.3.1</a> ·
+  <a href="https://github.com/SagerNet/sing-box/releases/tag/v1.14.9">sing-box v1.14.9</a> ·
+  <a href="https://github.com/xixiwaiv5/pepino-fq/actions/workflows/check.yml">Linux 测试</a>
+</p>
 
-## 安装
+<p align="center">
+  <a href="#安装与更新">安装与更新</a> ·
+  <a href="#协议与端口">协议与端口</a> ·
+  <a href="#菜单速查">菜单速查</a> ·
+  <a href="#地址选择">地址选择</a> ·
+  <a href="#高级设置">高级设置</a>
+</p>
 
-在有 Bash 和 curl 的 Linux 服务器以 root 执行。建议先查看 [install.sh](./install.sh)。下面通过 GitHub API 下载主分支的安装脚本。
+## 安装与更新
+
+在已安装 Bash 和 curl 的 Linux 服务器上，以 **root** 执行以下命令。
 
 ```bash
 code=$(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.github.com/repos/xixiwaiv5/pepino-fq/contents/install.sh) && bash -c "$code"
 ```
 
-启动时会显示脚本版本。首次安装会先补齐缺少的依赖，打印 `jq` 版本后再询问节点名称。已安装的服务器重新执行命令会更新管理脚本，保留原有端口和密码。可在 `sb → 8 → 7` 单独添加 SOCKS5。
+**安装后输入 `sb` 打开菜单。** 如果系统已有同名命令，请用 `pepino-fq`。再次执行上方命令可更新管理脚本，保留已有节点、端口和密码。
 
-如遇 GitHub API 限流或下载缓存，可使用固定版本 **v0.3.1**。
+<details>
+<summary>支持的系统、CPU 架构与备用安装命令</summary>
+
+| 环境 | 支持范围 |
+| --- | --- |
+| systemd | Debian、Ubuntu、Fedora、使用 dnf 的 RHEL 系发行版 |
+| OpenRC | Alpine，精简系统先执行 `apk add bash curl ca-certificates` |
+| CPU | amd64、arm64、armv7、armv6、386、riscv64 |
+
+脚本会补装缺少的依赖，下载对应架构的 sing-box 并校验 SHA-256。遇到 GitHub API 限流或下载缓存时，可使用固定版本 **v0.3.1**。
 
 ```bash
-code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/main/install.sh) && bash -c "$code"
+code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/b79504928548e43a2433e40fd2ae9ade75e66138/install.sh) && bash -c "$code"
 ```
 
-适用于使用 systemd 的 Debian、Ubuntu、Fedora、RHEL 系发行版和使用 OpenRC 的 Alpine。Alpine 精简系统请先执行 `apk add bash curl ca-certificates`。安装时会调用系统包管理器，并下载 [sing-box v1.14.9](https://github.com/SagerNet/sing-box/releases/tag/v1.14.9)，按架构核对 SHA-256。支持 amd64、arm64、armv7、armv6、386 和 riscv64。
+</details>
 
-1. 输入节点名称，再选择节点和订阅使用的公网地址。例如输入 `香港01`，客户端将显示 `ss-香港01`、`hy2-香港01` 等。留空默认使用 `ss`、`hy2`、`tuic`、`reality`、`anytls`、`socks5`。自动探测会分别向 api64.ipify.org 和备用的 icanhazip.com 发出请求。NAT、端口映射和多 IP 主机请核对入站地址。
-2. 输入协议编号，例如 `1 2 4`。直接回车会安装全部六种协议，包含 SOCKS5。默认端口按所选顺序从 8700 起分配，跳过已用端口。每个端口都可以在提示行手动指定。
-3. 在云安全组和防火墙放行对应端口。脚本不会更改防火墙。复制链接到兼容的客户端，后续执行 `sb` 或 `pepino-fq`。已有同名 `sb` 命令时保留原命令。
+### 首次配置
 
-| 编号 | 协议 | 全选时的默认端口（空闲时） | 说明 |
-| --- | --- | --- | --- |
-| 1 | Shadowsocks | 8700 TCP、UDP | 可选 2022-blake3-aes-128-gcm 或 aes-128-gcm |
-| 2 | Hysteria2 | 8701 UDP | 自签证书 |
-| 3 | TUIC | 8702 UDP | 自签证书，QUIC 使用 BBR |
-| 4 | VLESS Reality | 8703 TCP | Vision 流控 |
-| 5 | AnyTLS Reality | 8704 TCP | 客户端需支持 AnyTLS 与 Reality 组合 |
-| 6 | SOCKS5 | 8705 TCP，支持 UDP 转发 | 用户名 `pepino`，随机生成密码 |
+1. **填写节点名称。** 输入 `香港01` 会生成 `ss-香港01`、`hy2-香港01` 等名称。留空只显示协议名。
+2. **选择连接地址。** 输入 `1` 选 IPv4，`2` 选 IPv6，`3` 手动填写 IP 或域名。回车自动探测，优先 IPv4。
+3. **选择协议和端口。** 多选用空格分隔，例如 `1 2 4`。直接回车会安装全部六种协议，包括 SOCKS5。按提示选择代理出口并确认各协议端口。
+4. **放行端口并导入节点。** 按面板显示的端口和传输方式配置云安全组与防火墙。输入 `sb` 后选 `1` 复制节点链接。
 
-**SOCKS5 提醒**　[账号密码认证使用明文](https://www.rfc-editor.org/rfc/rfc1929.html#section-3)，建议只允许可信来源连接。只选 `6` 时默认端口为 8700。菜单 **1** 可查看 `socks5://用户名:密码@地址:端口`。若客户端不识别该链接，可手动填写各项。
+## 协议与端口
 
-Hysteria2 和 TUIC 的分享链接使用 `insecure=1`，客户端会跳过证书验证。需要验证服务器身份时，请配置可信证书并在客户端开启验证。Reality 握手域名需从服务器可达，支持 TLS 1.3。
+脚本按选择顺序从 `8700` 起分配端口，自动跳过已占用的端口。下表以全选且端口均空闲为例。若只选 SOCKS5，默认端口就是 `8700`。
 
-## 地址怎么选
+| 编号 | 协议 | 端口 | 传输方式 | 配置说明 |
+| :---: | --- | ---: | --- | --- |
+| 1 | Shadowsocks | 8700 | TCP / UDP | 默认 `2022-blake3-aes-128-gcm`，可选 `aes-128-gcm` |
+| 2 | Hysteria2 | 8701 | UDP | 自签证书 |
+| 3 | TUIC | 8702 | UDP | 自签证书，QUIC 使用 BBR |
+| 4 | VLESS Reality | 8703 | TCP | Vision 流控 |
+| 5 | AnyTLS Reality | 8704 | TCP | 客户端需支持 AnyTLS 与 Reality 组合 |
+| 6 | SOCKS5 | 8705 | TCP / UDP | 用户名 `pepino`，随机密码，明文认证 |
 
-例如，客户端只有 IPv4，希望代理访问双栈网站时优先用 IPv6。用菜单 **2** 选择 IPv4，再用 **3** 选择 IPv6 优先即可。普通服务器程序保持原有设置。
+<details>
+<summary>客户端导入、证书与认证</summary>
 
-| 菜单 | 作用 |
+- **Hysteria2 和 TUIC** 的链接默认带有 `insecure=1`，客户端会跳过证书验证。需要验证服务器身份时，请配置可信证书并在客户端开启验证。
+- **Reality** 的握手域名默认为 `addons.mozilla.org`。自定义域名需支持 TLS 1.3 且服务器可访问。
+- **SOCKS5** 的[账号密码认证使用明文](https://www.rfc-editor.org/rfc/rfc1929.html#section-3)，建议限制连接来源。若客户端无法识别 `socks5://` 链接，可手动填写地址、端口、用户名和密码。
+
+</details>
+
+## 菜单速查
+
+输入 `sb` 打开菜单。例如，重启服务时依次输入 `9` 和 `3`，下文记作 `9 → 3`。
+
+| 编号 | 功能 | 操作 |
+| :---: | --- | --- |
+| 1 | 节点与订阅 | 查看节点链接、Base64 文件路径和已开启的 HTTP 订阅地址 |
+| 2 | 订阅地址 | 更换客户端连接服务器用的 IP 或域名 |
+| 3 | 代理出口 | 设置代理访问网站时优先用 IPv4 还是 IPv6 |
+| 4 | 服务器联网 | 设置服务器自身的地址偏好 |
+| 5 | BBR + FQ | `1` 启用 · `2` 恢复原值 |
+| 6 | 协议端口 | 选择协议并修改端口 |
+| 7 | 节点名称 | 输入新名称，留空恢复协议名 |
+| 8 | [高级设置](#高级设置) | 管理 HTTP 订阅、中转、SOCKS5 等 |
+| 9 | 服务设置 | `1` 启动 · `2` 停止 · `3` 重启 · `4` 查看状态、版本和配置路径 |
+| 10 | 常用脚本 | `1` [NQ](https://run.NodeQuality.com) · `2` [TQ](https://raw.githubusercontent.com/ibsgss/TcpQuality/main/runTcpQuality.sh) · `3` [融合怪](https://gitlab.com/spiritysdx/za/-/raw/main/ecs.sh) |
+| 11 | **卸载** | **立即删除配置、密钥、服务和程序，无二次确认** |
+| 0 | 返回或退出 | 子菜单返回上一级，主菜单退出 |
+
+菜单 `10` 选定项目后会退出面板，以 root 运行第三方脚本。测速可能消耗大量流量。
+
+<details>
+<summary>BBR + FQ、卸载恢复与面板颜色</summary>
+
+首次安装成功后，脚本会尝试启用系统 TCP BBR 和 FQ。内核不支持或权限不足时会提示。已有网卡可能需要重启后才采用新的默认队列。
+
+菜单 `5 → 2` 或卸载时，脚本会根据备份恢复首次启用前的拥塞算法和队列。例如原来是 `cubic + fq_codel`，卸载后就恢复为这一组。
+
+面板用绿色表示运行中，红色表示已停止，黄色标注端口和内核参数。使用 `NO_COLOR=1 sb` 可关闭颜色。
+
+</details>
+
+## 地址选择
+
+**手机只有 IPv4，想让代理优先用 IPv6 访问网站？** 先选 `2 → 1` 让手机通过 IPv4 连接节点，再选 `3 → 2` 让代理优先使用 IPv6。服务器上的其他程序可沿用原设置。
+
+| 设置 | 可选项 | 适用范围 |
+| --- | --- | --- |
+| `2` 订阅地址 | `1` IPv4 · `2` IPv6 · `3` 自定义 | 节点和订阅 URL。更换后需在客户端更新地址 |
+| `3` 代理出口 | `1` IPv4 优先 · `2` IPv6 优先 · `3` 仅 IPv4 · `4` 仅 IPv6 · `0` 默认 | 优先模式用于域名，单栈模式还会拒绝另一地址族的 IP 直连 |
+| `4` 服务器联网 | `1` IPv4 优先 · `2` IPv6 优先 · `0` 恢复默认 | 遵循 glibc 地址排序的程序，例如部分软件更新工具 |
+
+<details>
+<summary>多 IP、NAT 和公网地址探测</summary>
+
+- 脚本通过 `api64.ipify.org` 探测公网 IP，备用服务为 `icanhazip.com`。使用 NAT 或端口映射时，请核对客户端能访问的地址。
+- 面板按出口偏好排列 IP，优先显示绑定地址。未绑定时显示探测到的公网 IP。NAT 或双栈回退可能使网站看到不同的地址。
+- 同一台服务器有多个 IPv4 或 IPv6 时，可用 `8 → 5` 指定本机源地址。输入 `0` 解除绑定。
+- 菜单 `4` 通过 `/etc/gai.conf` 设置地址顺序。检测到已有自定义 `precedence` 规则时会停止修改。Alpine 的 musl 不支持此项。
+
+</details>
+
+## 高级设置
+
+| 路径 | 功能 | 使用说明 |
+| --- | --- | --- |
+| `8 → 1` | HTTP 订阅 | 默认关闭。按需安装 Python 3，关闭后再开启会更换链接 |
+| `8 → 2` | 编辑配置 | 保存后执行 `sing-box check`，服务启动失败时自动回退 |
+| `8 → 3` | 生成中转脚本 | 需要已部署 Shadowsocks，生成 `relay.sh` |
+| `8 → 4` | 刷新公网 IP | 重新探测地址，保留当前订阅地址 |
+| `8 → 5` | 绑定出口 IP | 指定代理使用的本机网卡地址 |
+| `8 → 6` | 重装 sing-box | 安装脚本指定的版本，保留配置并重启服务 |
+| `8 → 7` | 添加或移除 SOCKS5 | 同步刷新订阅并重启服务。再次添加会生成新密码 |
+
+<details>
+<summary>订阅、中转和文件位置</summary>
+
+**订阅**　修改名称或端口后，刷新客户端订阅或重新导入链接。HTTP 订阅监听所有可用地址，随机路径相当于密码。建议使用可信网络或 HTTPS 反向代理，并限制源站端口。
+
+**中转**　将 `relay.sh` 私密传到另一台空白服务器，以 root 执行 `bash relay.sh`。中转机通过 VLESS Reality 接收连接，再通过原服务器的 Shadowsocks 出口访问网络。出口端口或密码变化后需同步修改中转配置。
+
+| 文件 | 路径 |
 | --- | --- |
-| 2 更换订阅地址 | 选 **1** 使用 IPv4，选 **2** 使用 IPv6，选 **3** 手动填写 IP 或域名。直接回车优先选择探测到的 IPv4，其次 IPv6。同步更新节点与订阅 URL，IPv6 自动加方括号。旧 URL 需要在客户端手动更换。 |
-| 3 代理上网 | 手机或电脑连上代理后，代理访问网站时优先用哪种 IP。支持默认、IPv4 优先、IPv6 优先、仅 IPv4、仅 IPv6。优先模式针对域名，单栈模式还拒绝另一地址族的 IP 直连。 |
-| 4 服务器自身上网 | 服务器上的程序下载文件、更新软件时优先用哪种 IP。只影响遵循 glibc 地址排序的程序。通过 `/etc/gai.conf` 设置，可撤销，已有自定义 precedence 时保留原设置。Alpine 的 musl 不支持此项。 |
-| 8 → 4 刷新公网 IP | 重新探测公网地址，保留原有订阅地址。 |
-| 8 → 5 指定代理使用的本机 IP | 例如服务器有两个 IPv4，可指定代理从其中一个发出连接。每种只有一个地址时通常无需设置。输入 0 解除绑定。地址必须有可用路由，NAT 后的公网地址由上游决定。 |
+| 主配置 | `/etc/pepino-fq/config.json` |
+| 节点链接 | `/etc/pepino-fq/nodes.txt` |
+| Base64 订阅 | `/etc/pepino-fq/sub.txt` |
+| 中转脚本 | `/etc/pepino-fq/relay.sh` |
+| sing-box 程序 | `/usr/local/lib/pepino-fq/sing-box` |
+| BBR + FQ 设置 | `/etc/sysctl.d/99-zz-pepino-fq.conf` |
 
-菜单顶部显示当前配置的协议和端口、服务状态、代理出口和服务器偏好、公网与网卡 IP、TCP 拥塞算法与默认队列。地址族按代理偏好排序，同族优先展示绑定地址。未设置代理偏好时参考本脚本设置的系统偏好。实际连接还取决于目标、路由和网络可达性。
+主服务为 `pepino-fq`，订阅服务为 `pepino-fq-sub`。脚本独立管理自己的安装目录。手动编辑配置时，请保留单用户结构、密钥、出站和 DNS 标签。配置、订阅和中转脚本含有凭据，请勿公开。
 
-指定 IPv4 或 IPv6 偏好后，策略后面会显示该地址族的绑定地址，未绑定时显示探测到的公网 IP。窄屏时地址另起一行。NAT 或双栈回退可能让目标网站看到不同的地址。
+</details>
 
-面板按终端宽度调整列距，绿色表示运行中，红色表示已停止，黄色标出端口和内核参数。运行 `NO_COLOR=1 sb` 可关闭颜色，输出到文件时自动使用纯文本。
+<details>
+<summary>测试与参考项目</summary>
 
-## 订阅与管理
+已安装 sing-box、jq、OpenSSL 和 Python 3 的环境可运行 `bash tests/check.sh`。[GitHub Actions](https://github.com/xixiwaiv5/pepino-fq/actions/workflows/check.yml) 在精简 Debian 和 Ubuntu 上检查依赖与安装流程，在独立网络命名空间中验证双栈连接。BBR 和系统地址排序使用模拟参数或临时文件。
 
-- **1** 查看分享链接。每行一条链接，整组前后各用一行星号分隔，宽度随终端调整。明文节点和 Base64 订阅保存在 `/etc/pepino-fq/nodes.txt`、`/etc/pepino-fq/sub.txt`，均含凭据。Base64 可以直接解码。
-- **5** 启用系统 TCP BBR 和 FQ，或恢复原值。首次安装成功后自动尝试启用，更新脚本或打开菜单不会重设参数。系统不支持或容器权限不足时会提示，仍可使用代理服务。设置写入 `/etc/sysctl.d/99-zz-pepino-fq.conf`。已有接口可能要重启网卡或服务器才会采用默认队列。
-- **6** 修改协议端口。通过 `sing-box check` 后才重启，启动失败自动回退。
-- **7** 修改节点名称。输入新名称或留空恢复协议名。改名后刷新客户端订阅或重新导入链接即可，无需重启服务。
-- **8** 进入高级设置。日常使用可以保留默认设置。
-- **9** 进入服务设置。选 **1** 启动、**2** 停止、**3** 重启、**4** 查看状态、版本和配置路径。主服务名为 `pepino-fq`，订阅服务为 `pepino-fq-sub`，独立管理。
-- **10** 常用脚本。选 **1** [NQ 测试](https://run.NodeQuality.com)、**2** [TQ 测试](https://raw.githubusercontent.com/ibsgss/TcpQuality/main/runTcpQuality.sh)、**3** [融合怪测试](https://gitlab.com/spiritysdx/za/-/raw/main/ecs.sh)。选定后离开管理菜单，通过 HTTPS 下载并以 root 运行第三方脚本，结束后回到终端。脚本由第三方维护，可能消耗大量流量，请确认信任来源后再选。
-- **11** 卸载。删除本脚本的配置、密钥、服务和程序。若有备份，会先恢复首次启用 BBR + FQ 前的 TCP 拥塞算法和默认队列。原来已是 `bbr + fq` 的服务器卸载后仍为 `bbr + fq`。
-- **0** 在子菜单返回主菜单，在主菜单退出。
+部署流程参考 [caigouzi121380/singbox-deploy](https://github.com/caigouzi121380/singbox-deploy)，双栈出口选项参考 [yonggekkk/sing-box-yg](https://github.com/yonggekkk/sing-box-yg)，另参考 [233boy/sing-box](https://github.com/233boy/sing-box)。
 
-### 高级设置
+配置文档 · [sing-box 拨号字段](https://sing-box.sagernet.org/configuration/shared/dial/) · [Shadowsocks SIP002](https://shadowsocks.org/doc/sip002.html) · [gai.conf](https://man7.org/linux/man-pages/man5/gai.conf.5.html)
 
-- **8 → 1** 开关可选 HTTP 订阅。仅启用时需要 Python 3。服务监听所有可用地址，随机路径相当于密码，关闭再开启会更换路径。HTTP 明文传输，建议通过可信网络或 HTTPS 反代访问，限制源站端口。默认关闭。
-- **8 → 2** 手动编辑配置并检查。请保留脚本生成的协议结构、单用户、密钥以及出站与 DNS 标签。
-- **8 → 3** 已选 Shadowsocks 时生成 `/etc/pepino-fq/relay.sh`。安全传输到另一台空白服务器，以 root 执行 `bash relay.sh`，建立 VLESS Reality 入站及指向本机的 SS 出站。文件含凭据，出口端口或密码变化后需同步修改中转配置。
-- **8 → 4、5** 刷新公网地址或指定代理使用的本机 IP，详见上方地址表。
-- **8 → 6** 重新下载安装脚本指定版本的 sing-box，保留配置并重启服务。适合修复程序，不会自动查找最新版。重新执行一键命令可更新管理脚本。
-- **8 → 7** 添加或移除 SOCKS5，同步刷新节点与订阅并重启服务。再次添加时会生成新密码。
-
-配置位于 `/etc/pepino-fq/config.json`，内核位于 `/usr/local/lib/pepino-fq/sing-box`。本项目独立安装，不接管其他脚本创建的服务。请避免端口冲突，勿将配置、私钥和订阅上传到仓库。
-
-## 测试与参考
-
-在已安装 sing-box、jq、OpenSSL、Python 3 的环境运行 `bash tests/check.sh`。GitHub Actions 另在 Ubuntu 的独立网络命名空间中启动内核和订阅服务。BBR 与系统地址排序测试使用模拟参数和临时文件。
-
-界面和部署流程参考 [caigouzi121380/singbox-deploy](https://github.com/caigouzi121380/singbox-deploy)，双栈出口选项参考 [yonggekkk/sing-box-yg](https://github.com/yonggekkk/sing-box-yg)，另参考 [233boy/sing-box](https://github.com/233boy/sing-box)。脚本独立编写。配置依据 [sing-box 拨号字段](https://sing-box.sagernet.org/configuration/shared/dial/)、[Shadowsocks SIP002](https://shadowsocks.org/doc/sip002.html) 和 [gai.conf](https://man7.org/linux/man-pages/man5/gai.conf.5.html)。
+</details>
