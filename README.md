@@ -3,7 +3,7 @@
 <p align="center">面向小内存 Linux VPS 的 sing-box 部署脚本，支持六种协议、双栈出口和 BBR + FQ。</p>
 
 <p align="center">
-  <a href="./install.sh">脚本 v0.3.1</a> ·
+  <a href="./install.sh">脚本 v0.4.0</a> ·
   <a href="https://github.com/SagerNet/sing-box/releases/tag/v1.14.9">sing-box v1.14.9</a> ·
   <a href="https://github.com/xixiwaiv5/pepino-fq/actions/workflows/check.yml">Linux 测试</a>
 </p>
@@ -13,6 +13,7 @@
   <a href="#协议与端口">协议与端口</a> ·
   <a href="#菜单速查">菜单速查</a> ·
   <a href="#地址选择">地址选择</a> ·
+  <a href="#代理出口检测">代理出口检测</a> ·
   <a href="#高级设置">高级设置</a>
 </p>
 
@@ -35,10 +36,10 @@ code=$(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.githu
 | OpenRC | Alpine，精简系统先执行 `apk add bash curl ca-certificates` |
 | CPU | amd64、arm64、armv7、armv6、386、riscv64 |
 
-脚本会补装缺少的依赖，下载对应架构的 sing-box 并校验 SHA-256。遇到 GitHub API 限流或下载缓存时，可使用固定版本 **v0.3.1**。
+脚本会补装缺少的依赖，下载对应架构的 sing-box 并校验 SHA-256。遇到 GitHub API 限流或下载缓存时，可使用固定版本 **v0.4.0**。
 
 ```bash
-code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/b79504928548e43a2433e40fd2ae9ade75e66138/install.sh) && bash -c "$code"
+code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/afe86b3faba2fb4467d078f21366c276c7cd2874/install.sh) && bash -c "$code"
 ```
 
 </details>
@@ -88,7 +89,8 @@ code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/b7950492
 | 8 | [高级设置](#高级设置) | 管理 HTTP 订阅、中转、SOCKS5 等 |
 | 9 | 服务设置 | `1` 启动 · `2` 停止 · `3` 重启 · `4` 查看状态、版本和配置路径 |
 | 10 | 常用脚本 | `1` [NQ](https://run.NodeQuality.com) · `2` [TQ](https://raw.githubusercontent.com/ibsgss/TcpQuality/main/runTcpQuality.sh) · `3` [融合怪](https://gitlab.com/spiritysdx/za/-/raw/main/ecs.sh) |
-| 11 | **卸载** | **立即删除配置、密钥、服务和程序，无二次确认** |
+| 11 | [代理出口检测](#代理出口检测) | 输入域名，查看连接使用的 IP 版本、本机源 IP 和目标 IP |
+| 12 | **卸载** | **立即删除配置、密钥、服务和程序，无二次确认** |
 | 0 | 返回或退出 | 子菜单返回上一级，主菜单退出 |
 
 菜单 `10` 选定项目后会退出面板，以 root 运行第三方脚本。测速可能消耗大量流量。
@@ -123,6 +125,26 @@ code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/b7950492
 - 菜单 `4` 通过 `/etc/gai.conf` 设置地址顺序。检测到已有自定义 `precedence` 规则时会停止修改。Alpine 的 musl 不支持此项。
 
 </details>
+
+## 代理出口检测
+
+> **旧版 v0.3.1 的第 11 项会直接卸载。** 请先[更新脚本](#安装与更新)，确认菜单显示 `11) 代理出口检测` 再选择。
+
+输入域名，例如 `www.google.com`，无需填写 `https://` 或路径。可以连续检测多个域名，直接回车返回主菜单。
+
+下面的示例中，代理优先尝试 IPv6，本次实际通过 IPv4 建立连接。
+
+```text
+  检测域名      www.google.com
+  出口策略      IPv6 优先
+  实际连接      IPv4
+  本机源 IP     192.0.2.10
+  目标 IP       203.0.113.20
+```
+
+检测会临时启动独立的 sing-box，沿用当前 DNS、直连出口和源地址绑定，向目标发起一次 TCP 443 连接。无需开启 SOCKS5，不会重启主服务。客户端自行解析域名或使用 HTTP/3 时，连接结果可能不同。
+
+**本机源 IP** 是服务器发出连接时使用的地址。经过 NAT 后，网站看到的公网 IP 可能不同。使用 SS 中转时，请在最终出口机上检测。
 
 ## 高级设置
 
