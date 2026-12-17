@@ -49,6 +49,12 @@ done
 set_host "$V6"
 grep -Eq '^ss://2022-blake3-aes-128-gcm:.*%3D%3D@' "$DIR/nodes.txt"
 [[ $(grep -Fc "@[$V6]:" "$DIR/nodes.txt") == 5 ]]
+[[ $(cut -d '#' -f2 "$DIR/nodes.txt") == $'ss\nhy2\ntuic\nreality\nanytls' ]]
+touch "$DIR/installed"
+set_host "$V6"
+grep -q '#pepino-vless$' "$DIR/nodes.txt"
+rename_nodes <<< '香港 01#A'
+[[ $(grep -Fc -- '-%E9%A6%99%E6%B8%AF%2001%23A' "$DIR/nodes.txt") == 5 ]]
 base64 -d < "$DIR/sub.txt" | cmp - "$DIR/nodes.txt"
 set_host "$V4"
 [[ $(grep -Fc "@$V4:" "$DIR/nodes.txt") == 5 ]]
@@ -69,6 +75,7 @@ bind_source 4 ''
 jq -e '.outbounds[0].inet4_bind_address==null' "$CFG"
 change_port <<< $'1\n34567'
 grep -Fq "@$V4:34567" "$DIR/nodes.txt"
+grep -q '#ss-%E9%A6%99%E6%B8%AF%2001%23A$' "$DIR/nodes.txt"
 cp "$CFG" "$DIR/before"
 restart_checked() { cmp -s "$CFG" "$DIR/before"; }
 policy ipv6_only < "$CFG" > "$DIR/next.json"

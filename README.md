@@ -14,7 +14,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/main
 
 适用于使用 systemd 的 Debian、Ubuntu、Fedora、RHEL 系发行版和使用 OpenRC 的 Alpine。Alpine 精简系统请先执行 `apk add bash curl ca-certificates`。安装时会调用系统包管理器，并下载 [sing-box v1.14.9](https://github.com/SagerNet/sing-box/releases/tag/v1.14.9)，按架构核对 SHA-256。支持 amd64、arm64、armv7、armv6、386 和 riscv64。
 
-1. 选择节点和订阅使用的公网地址。自动探测会分别向 api64.ipify.org 和备用的 icanhazip.com 发出请求。NAT、端口映射和多 IP 主机请核对入站地址。
+1. 输入节点名称，再选择节点和订阅使用的公网地址。例如输入 `香港01`，客户端将显示 `ss-香港01`、`hy2-香港01` 等。留空默认使用 `ss`、`hy2`、`tuic`、`reality`、`anytls`。自动探测会分别向 api64.ipify.org 和备用的 icanhazip.com 发出请求。NAT、端口映射和多 IP 主机请核对入站地址。
 2. 输入协议编号，例如 `1 2 4`。直接回车会安装全部五种协议。选择代理出口策略，并按提示指定端口或回车随机生成。
 3. 在云安全组和防火墙放行对应端口。脚本不会更改防火墙。复制链接到兼容的客户端，后续执行 `sb` 或 `pepino-fq`。已有同名 `sb` 命令时保留原命令。
 
@@ -45,6 +45,7 @@ Hysteria2 和 TUIC 的分享链接使用 `insecure=1`，客户端会跳过证书
 ## 订阅与管理
 
 - **1** 查看分享链接。明文节点和 Base64 订阅保存在 `/etc/pepino-fq/nodes.txt`、`/etc/pepino-fq/sub.txt`，均含凭据。Base64 可以直接解码。
+- **18** 修改节点名称。输入新名称或留空恢复协议名。改名后刷新客户端订阅或重新导入链接即可，无需重启服务。旧版安装更新脚本后会保留原名，直至手动改名。
 - **7** 开关可选 HTTP 订阅。仅启用时需要 Python 3。服务监听所有可用地址，随机路径相当于密码，关闭再开启会更换路径。HTTP 明文传输，建议通过可信网络或 HTTPS 反代访问，限制源站端口。默认关闭。
 - **5** 启用系统 TCP BBR 和 FQ，检查内核支持、写入并回读，保存原值供恢复。使用 `/etc/sysctl.d/99-zz-pepino-fq.conf`。系统默认队列的修改可能要重启网卡或服务器才能作用于已有接口。容器可能没有权限。不会更换内核。
 - **6、8** 修改端口或编辑配置。通过 `sing-box check` 后才重启，启动失败自动回退。手动编辑请保留脚本生成的协议结构、单用户、密钥以及出站与 DNS 标签。

@@ -315,11 +315,26 @@ uri_host() {
     if [[ $1 == *:* ]]; then printf '[%s]' "$1"; else printf '%s' "$1"; fi
 }
 
+ask_node_name() {
+    ask '请输入节点名称（留空则默认使用协议名） '
+    [[ $REPLY != *[[:cntrl:]]* ]] || fail '节点名称不能包含控制字符。'
+}
+
 links() {
-    local host pub=''
+    local host pub='' name='' prefix=''
     host=$(uri_host "$2")
     if [[ -f $DIR/public.key ]]; then pub=$(<"$DIR/public.key"); fi
-    jq -er --arg host "$host" --arg pub "$pub" '
+    if (( $# >= 3 )); then
+        name=$3
+    elif [[ -f $DIR/node_name ]]; then
+        name=$(<"$DIR/node_name")
+    elif [[ -f $DIR/installed ]]; then
+        # 旧版安装在首次主动改名前保留原有节点名。
+        prefix=pepino-
+    fi
+    jq -er --arg host "$host" --arg pub "$pub" --arg name "$name" --arg prefix "$prefix" '
+        def node_label($protocol):
+            "#" + (($prefix + $protocol + (if $name=="" then "" else "-" + $name end)) | @uri);
         .inbounds[] |
         ($host+":"+(.listen_port|tostring)) as $to |
         .users[0] as $user |
@@ -329,20 +344,20 @@ links() {
             "ss://"+(if (.method|startswith("2022-")) then
                 (.method|@uri)+":"+(.password|@uri)
             else ((.method+":"+.password)|@base64|gsub("\\+";"-")|gsub("/";"_")|sub("=+$";""))
-            end)+"@"+$to+"#pepino-ss"
+            end)+"@"+$to+node_label("ss")
         elif .type=="hysteria2" then
-            "hysteria2://"+($user.password|@uri)+"@"+$to+"/?sni=www.bing.com&alpn=h3&insecure=1#pepino-hy2"
+            "hysteria2://"+($user.password|@uri)+"@"+$to+"/?sni=www.bing.com&alpn=h3&insecure=1"+node_label("hy2")
         elif .type=="tuic" then
-            "tuic://"+$user.uuid+":"+($user.password|@uri)+"@"+$to+"/?sni=www.bing.com&alpn=h3&congestion_control=bbr&insecure=1#pepino-tuic"
+            "tuic://"+$user.uuid+":"+($user.password|@uri)+"@"+$to+"/?sni=www.bing.com&alpn=h3&congestion_control=bbr&insecure=1"+node_label("tuic")
         elif .type=="vless" then
-            "vless://"+$user.uuid+"@"+$to+"?type=tcp&encryption=none&flow=xtls-rprx-vision&"+$reality+"#pepino-vless"
+            "vless://"+$user.uuid+"@"+$to+"?type=tcp&encryption=none&flow=xtls-rprx-vision&"+$reality+node_label(if $prefix=="" then "reality" else "vless" end)
         elif .type=="anytls" then
-            "anytls://"+($user.password|@uri)+"@"+$to+"/?"+$reality+"#pepino-anytls"
+            "anytls://"+($user.password|@uri)+"@"+$to+"/?"+$reality+node_label("anytls")
         else error("不支持生成该协议链接") end' "$1"
 }
 
 stage_links() {
-    links "$1" "$2" > "$DIR/nodes.new" || return 1
+    links "$@" > "$DIR/nodes.new" || return 1
     base64 < "$DIR/nodes.new" | tr -d '\r\n' > "$DIR/sub.new" || return 1
 }
 
@@ -353,6 +368,15 @@ publish_links() {
 set_host() {
     stage_links "$CFG" "$1" || return 1
     printf '%s\n' "$1" > "$DIR/host.new" && mv "$DIR/host.new" "$DIR/host" && publish_links
+}
+
+rename_nodes() {
+    ask_node_name
+    stage_links "$CFG" "$(<"$DIR/host")" "$REPLY"
+    printf '%s\n' "$REPLY" > "$DIR/node_name.new"
+    mv "$DIR/node_name.new" "$DIR/node_name"
+    publish_links
+    echo '节点名称已更新，请刷新订阅或重新导入链接。'
 }
 
 show_links() {
@@ -805,6 +829,7 @@ menu_action() {
         15) refresh_ips ;;
         16) source_menu ;;
         17) uninstall ;;
+        18) rename_nodes ;;
         *) echo '请输入菜单编号。' ;;
     esac
 }
@@ -831,6 +856,7 @@ menu() {
 15) 刷新公网 IP
 16) 绑定代理出口源 IP
 17) 卸载
+18) 修改节点名称
  0) 退出
 EOF
         ask '请选择 ' || break
@@ -868,6 +894,9 @@ main() {
     chmod 700 "$DIR"
     touch "$DIR/installing"
     dependencies
+    echo '[INFO] 依赖安装完成'
+    ask_node_name
+    printf '%s\n' "$REPLY" > "$DIR/node_name"
     download_core
     mv "$BIN.new" "$BIN"
     if [[ -n ${PEPINO_RELAY:-} ]]; then

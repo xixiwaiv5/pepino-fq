@@ -8,7 +8,9 @@ printf '[Service]\nPrivateNetwork=yes\n' > /run/systemd/system/pepino-fq.service
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 # 地址族已由 loopback.sh 独立测试，这里不假设运行器具有公网 IPv6。
-bash -c "$(cat install.sh)" > "$log" 2>&1 <<< $'3\n127.0.0.1\n1\n0\n1\n\n0'
+bash -c "$(cat install.sh)" > "$log" 2>&1 <<< $'HK01\n3\n127.0.0.1\n1\n0\n1\n\n0'
+grep -Fq '请输入节点名称' "$log"
+grep -q '#ss-HK01$' /etc/pepino-fq/nodes.txt
 for option in '4) IPv4' '1) Shadowsocks' '5) AnyTLS Reality' '2) IPv6 优先' '2) aes-128-gcm' ' 1) 查看节点和订阅链接' '16) 绑定代理出口源 IP'; do
     grep -Fxq "$option" "$log"
 done
@@ -22,6 +24,9 @@ grep -Fq '代理出口  默认' "$log"
 grep -Fq '@127.0.0.1:' /etc/pepino-fq/nodes.txt
 /usr/local/bin/sb > "$log" <<< $'2\n3\n::1\n3\n0\n0'
 grep -Fq '@[::1]:' /etc/pepino-fq/nodes.txt
+grep -q '#ss-HK01$' /etc/pepino-fq/nodes.txt
+/usr/local/bin/sb > "$log" <<< $'18\n\n0'
+grep -q '#ss$' /etc/pepino-fq/nodes.txt
 grep -Fq '代理出口  默认' "$log"
 systemctl is-active --quiet pepino-fq
 /usr/local/bin/sb > "$log" <<< $'17\ny'
