@@ -13,7 +13,7 @@ CC=net.ipv4.tcp_congestion_control
 QDISC=net.core.default_qdisc
 SERVICE=pepino-fq
 SUB=pepino-fq-sub
-SCRIPT_VERSION=0.4.2
+SCRIPT_VERSION=0.4.3
 VERSION=1.14.9
 FIRST_PORT=8700
 V4='' V6=''
@@ -1117,6 +1117,7 @@ run_common_script() (
         1) url='https://run.NodeQuality.com' ;;
         2) url='https://raw.githubusercontent.com/ibsgss/TcpQuality/main/runTcpQuality.sh' ;;
         3) url='https://gitlab.com/spiritysdx/za/-/raw/main/ecs.sh' ;;
+        4) url='https://raw.githubusercontent.com/Kylin010/tcpfit/main/tcpfit.sh' ;;
         *) return 1 ;;
     esac
     script=$(mktemp "$DIR/test.XXXXXX") || return 1
@@ -1205,7 +1206,8 @@ submenu() {
             echo '  选择后退出菜单，以 root 运行第三方脚本。'
             menu_item 1 'NQ 测试'
             menu_item 2 'TQ 测试'
-            menu_item 3 '融合怪测试' ;;
+            menu_item 3 '融合怪测试'
+            menu_item 4 'TCPFit 网络调优' ;;
     esac
     menu_item 0 '返回主菜单'
     ask "  ${strong}请选择${reset} "
@@ -1241,8 +1243,8 @@ menu() {
                 [[ -n $REPLY && $REPLY != 0 ]] || continue
                 if [[ $choice == 10 ]]; then
                     case $REPLY in
-                        1|2|3) run_common_script "$REPLY"; return ;;
-                        *) echo '请输入 1、2、3 或 0。' >&2; continue ;;
+                        1|2|3|4) run_common_script "$REPLY"; return ;;
+                        *) echo '请输入 1、2、3、4 或 0。' >&2; continue ;;
                     esac
                 fi
                 choice="$choice.$REPLY"

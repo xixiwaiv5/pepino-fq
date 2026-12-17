@@ -181,7 +181,7 @@ restore_bbr
         printf '%s\n' "$3" > "$DIR/url"
         printf '%s\n' 'read -r value' 'echo "mock-$value"' > "$2"
     }
-    for choice in 1 2 3; do
+    for choice in 1 2 3 4; do
         menu <<< $'10\n'"$choice"$'\ninput\n0' > "$DIR/menu"
         grep -Fxq 'mock-input' "$DIR/menu"
         [[ $(grep -c '管理菜单' "$DIR/menu") == 1 ]]
@@ -189,6 +189,7 @@ restore_bbr
             1) grep -Fxq 'https://run.NodeQuality.com' "$DIR/url" ;;
             2) grep -Fxq 'https://raw.githubusercontent.com/ibsgss/TcpQuality/main/runTcpQuality.sh' "$DIR/url" ;;
             3) grep -Fxq 'https://gitlab.com/spiritysdx/za/-/raw/main/ecs.sh' "$DIR/url" ;;
+            4) grep -Fxq 'https://raw.githubusercontent.com/Kylin010/tcpfit/main/tcpfit.sh' "$DIR/url" ;;
         esac
     done
     menu <<< $'10\n0\n0' > "$DIR/menu"
