@@ -14,10 +14,10 @@ code=$(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.githu
 
 启动时会显示脚本版本。首次安装会先补齐缺少的依赖，打印 `jq` 版本后再询问节点名称。已安装的服务器重新执行命令会更新管理脚本，保留原有端口和密码。可在 `sb → 8 → 7` 单独添加 SOCKS5。
 
-如遇 GitHub API 限流或下载缓存，可使用固定版本 **v0.3.0**。
+如遇 GitHub API 限流或下载缓存，可使用固定版本 **v0.3.1**。
 
 ```bash
-code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/f97f6f5f3b28ce33f60d81b38183a3df92846f21/install.sh) && bash -c "$code"
+code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/main/install.sh) && bash -c "$code"
 ```
 
 适用于使用 systemd 的 Debian、Ubuntu、Fedora、RHEL 系发行版和使用 OpenRC 的 Alpine。Alpine 精简系统请先执行 `apk add bash curl ca-certificates`。安装时会调用系统包管理器，并下载 [sing-box v1.14.9](https://github.com/SagerNet/sing-box/releases/tag/v1.14.9)，按架构核对 SHA-256。支持 amd64、arm64、armv7、armv6、386 和 riscv64。
@@ -66,7 +66,7 @@ Hysteria2 和 TUIC 的分享链接使用 `insecure=1`，客户端会跳过证书
 - **8** 进入高级设置。日常使用可以保留默认设置。
 - **9** 进入服务设置。选 **1** 启动、**2** 停止、**3** 重启、**4** 查看状态、版本和配置路径。主服务名为 `pepino-fq`，订阅服务为 `pepino-fq-sub`，独立管理。
 - **10** 常用脚本。选 **1** [NQ 测试](https://run.NodeQuality.com)、**2** [TQ 测试](https://raw.githubusercontent.com/ibsgss/TcpQuality/main/runTcpQuality.sh)、**3** [融合怪测试](https://gitlab.com/spiritysdx/za/-/raw/main/ecs.sh)。选定后离开管理菜单，通过 HTTPS 下载并以 root 运行第三方脚本，结束后回到终端。脚本由第三方维护，可能消耗大量流量，请确认信任来源后再选。
-- **11** **立即卸载，无二次确认。** 删除本脚本的配置、密钥、服务和程序。若有备份，会先恢复首次启用 BBR + FQ 前的 TCP 拥塞算法和默认队列。原来已是 `bbr + fq` 的服务器卸载后仍为 `bbr + fq`。
+- **11** 卸载。删除本脚本的配置、密钥、服务和程序。若有备份，会先恢复首次启用 BBR + FQ 前的 TCP 拥塞算法和默认队列。原来已是 `bbr + fq` 的服务器卸载后仍为 `bbr + fq`。
 - **0** 在子菜单返回主菜单，在主菜单退出。
 
 ### 高级设置

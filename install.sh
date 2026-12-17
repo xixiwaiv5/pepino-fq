@@ -13,7 +13,7 @@ CC=net.ipv4.tcp_congestion_control
 QDISC=net.core.default_qdisc
 SERVICE=pepino-fq
 SUB=pepino-fq-sub
-SCRIPT_VERSION=0.3.0
+SCRIPT_VERSION=0.3.1
 VERSION=1.14.9
 FIRST_PORT=8700
 V4='' V6=''
@@ -757,18 +757,14 @@ panel_style() {
     fi
     [[ $cols =~ ^[1-9][0-9]{1,3}$ ]] || cols=62
     terminal_width=$cols
-    printf -v panel_stars '%*s' "$terminal_width" ''
-    panel_stars=${panel_stars// /*}
+    panel_stars='********************'
     if ((cols > 62)); then cols=62; fi
     if ((cols < 36)); then cols=36; fi
     panel_width=$((cols - 4))
 }
 
 panel_title() {
-    # 四个汉字占八列，标题左右各留一格。
-    local padding=$((terminal_width - 10))
-    local left=$((padding / 2)) right=$((padding - padding / 2))
-    printf '%s %s%s%s %s\n' "${panel_stars:0:left}" "$accent" "$1" "$reset" "${panel_stars:0:right}"
+    printf '%s %s%s%s %s\n' "$panel_stars" "$accent" "$1" "$reset" "$panel_stars"
 }
 
 panel_value() {
@@ -1092,7 +1088,7 @@ menu() {
         menu_item 8 '高级设置'
         menu_item 9 '服务设置'
         menu_item 10 '常用脚本'
-        menu_item 11 '卸载（立即删除配置和密钥）'
+        menu_item 11 '卸载'
         menu_item 0 '退出'
         ask "  ${strong}请选择${reset} " || break
         choice=$REPLY
