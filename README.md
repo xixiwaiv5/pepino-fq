@@ -14,10 +14,10 @@ code=$(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.githu
 
 启动时会显示脚本版本。首次安装会先补齐缺少的依赖，打印 `jq` 版本后再询问节点名称。已安装的服务器重新执行命令会更新管理脚本，保留原有端口和密码。可在 `sb → 8 → 7` 单独添加 SOCKS5。
 
-如遇 GitHub API 限流或下载缓存，可使用固定版本 **v0.2.2**。
+如遇 GitHub API 限流或下载缓存，可使用固定版本 **v0.2.3**。
 
 ```bash
-code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/8fdb10071e44c868db477353f56160c68ded1ce2/install.sh) && bash -c "$code"
+code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/702f8bc2690ec711a25c3723beee2b52bfdd470a/install.sh) && bash -c "$code"
 ```
 
 适用于使用 systemd 的 Debian、Ubuntu、Fedora、RHEL 系发行版和使用 OpenRC 的 Alpine。Alpine 精简系统请先执行 `apk add bash curl ca-certificates`。安装时会调用系统包管理器，并下载 [sing-box v1.14.9](https://github.com/SagerNet/sing-box/releases/tag/v1.14.9)，按架构核对 SHA-256。支持 amd64、arm64、armv7、armv6、386 和 riscv64。
