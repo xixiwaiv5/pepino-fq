@@ -3,6 +3,15 @@ on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install missing dependencies on minimal Debian
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo debian:bookworm-slim bash tests/dependencies.sh
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 8

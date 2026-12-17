@@ -33,7 +33,7 @@ packages() {
     if command -v apk >/dev/null; then
         apk add --no-cache "$@"
     elif command -v apt-get >/dev/null; then
-        apt-get update
+        apt-get update || return 1
         DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@"
     elif command -v dnf >/dev/null; then
         dnf install -y "$@"
@@ -42,21 +42,43 @@ packages() {
     fi
 }
 
+missing_packages() {
+    local tool ip_pkg=iproute2 proc_pkg=procps-ng
+    if command -v apt-get >/dev/null; then proc_pkg=procps
+    elif command -v dnf >/dev/null; then ip_pkg=iproute; fi
+
+    for tool in curl openssl tar gzip; do
+        command -v "$tool" >/dev/null || echo "$tool"
+    done
+    jq -ne 'true' >/dev/null 2>&1 || echo jq
+    if ! command -v ip >/dev/null || ! command -v ss >/dev/null; then
+        echo "$ip_pkg"
+    fi
+    if ! command -v sysctl >/dev/null; then echo "$proc_pkg"; fi
+    if ! command -v sha256sum >/dev/null || ! command -v install >/dev/null ||
+        ! command -v base64 >/dev/null; then
+        echo coreutils
+    fi
+    if [[ ! -s /etc/ssl/certs/ca-certificates.crt && ! -s /etc/pki/tls/certs/ca-bundle.crt ]]; then
+        echo ca-certificates
+    fi
+}
+
 dependencies() {
-    local deps=(ca-certificates jq openssl tar gzip)
-    if command -v curl jq openssl tar gzip ss ip sysctl sha256sum >/dev/null &&
-        [[ -s /etc/ssl/certs/ca-certificates.crt || -s /etc/pki/tls/certs/ca-bundle.crt ]]; then
-        return 0
+    local -a missing
+    mapfile -t missing < <(missing_packages)
+    (( ${#missing[@]} )) || return 0
+    echo "[INFO] 正在安装缺失的依赖：${missing[*]}"
+    if ! packages "${missing[@]}"; then
+        fail "依赖安装失败：${missing[*]}。请检查上方软件源报错后重试。"
+        return 1
     fi
-    command -v curl >/dev/null || deps+=(curl)
-    if command -v apk >/dev/null; then
-        deps+=(iproute2 procps-ng)
-    elif command -v apt-get >/dev/null; then
-        deps+=(iproute2 procps)
-    else
-        deps+=(iproute procps-ng)
+    hash -r
+    mapfile -t missing < <(missing_packages)
+    if (( ${#missing[@]} )); then
+        fail "以下依赖仍不可用：${missing[*]}。请检查安装结果和 PATH。"
+        return 1
     fi
-    packages "${deps[@]}"
 }
 
 download_core() {
@@ -1007,6 +1029,7 @@ main() {
     else fail '需要正在运行的 systemd 或 OpenRC。'; fi
     if [[ -f $CFG && -f $DIR/installed ]]; then
         [[ ! ${PEPINO_RELAY:-} ]] || fail '该机器已安装，不能直接改作中转。'
+        dependencies
         if [[ ! ${BASH_SOURCE[0]:-} || ! ${BASH_SOURCE[0]:-} -ef $CLI ]]; then save_cli; fi
         refresh_ips
         menu
