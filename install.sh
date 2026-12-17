@@ -13,7 +13,7 @@ CC=net.ipv4.tcp_congestion_control
 QDISC=net.core.default_qdisc
 SERVICE=pepino-fq
 SUB=pepino-fq-sub
-SCRIPT_VERSION=0.2.0
+SCRIPT_VERSION=0.2.1
 VERSION=1.14.9
 FIRST_PORT=8700
 V4='' V6=''
@@ -427,11 +427,24 @@ rename_nodes() {
 }
 
 show_links() {
-    cat "$DIR/nodes.txt"
+    local link scheme title
+    local -A titles=([ss]=Shadowsocks [hysteria2]=Hysteria2 [tuic]=TUIC
+        [vless]='VLESS Reality' [anytls]='AnyTLS Reality' [socks5]=SOCKS5)
+    panel_style
+    echo
+    while IFS= read -r link; do
+        [[ -n $link ]] || continue
+        scheme=${link%%://*}
+        title=${titles[$scheme]:-$scheme}
+        panel_rule "$title" "${#title}"
+        printf '%s\n\n' "$link"
+    done < "$DIR/nodes.txt"
+    panel_rule '订阅信息'
     echo "Base64 订阅文件  $DIR/sub.txt"
     if [[ -s $DIR/sub.port ]]; then
-        printf 'HTTP 订阅  http://%s:%s/%s\n' "$(uri_host "$(<"$DIR/host")")" "$(<"$DIR/sub.port")" "$(<"$DIR/token")"
+        printf 'HTTP 订阅\nhttp://%s:%s/%s\n' "$(uri_host "$(<"$DIR/host")")" "$(<"$DIR/sub.port")" "$(<"$DIR/token")"
     fi
+    panel_rule
 }
 
 svc() {
@@ -753,9 +766,9 @@ panel_rule() {
     local width=$panel_width line
     printf '  '
     if [[ -n ${1:-} ]]; then
-        # 分区标题均为四个汉字，另留两个空格。
+        # 中文分区标题默认占 8 列，协议名传入实际宽度。
         printf '%s%s%s  ' "$accent" "$1" "$reset"
-        width=$((width - 10))
+        width=$((width - ${2:-8} - 2))
     fi
     printf -v line '%*s' "$width" ''
     printf '%s%s%s\n' "$muted" "${line// /─}" "$reset"
