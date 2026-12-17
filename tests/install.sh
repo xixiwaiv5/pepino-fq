@@ -11,9 +11,13 @@ trap 'rm -f "$log"' EXIT
 bash -c "$(cat install.sh)" > "$log" 2>&1 <<< $'HK01\n3\n127.0.0.1\n1\n0\n1\n\n0'
 grep -Fq '请输入节点名称' "$log"
 grep -q '#ss-HK01$' /etc/pepino-fq/nodes.txt
-for option in '4) IPv4' '1) Shadowsocks' '5) AnyTLS Reality' '2) IPv6 优先' '2) aes-128-gcm' '   1) 查看节点和订阅链接' '  16) 绑定代理出口源 IP'; do
+for option in '4) IPv4' '1) Shadowsocks' '5) AnyTLS Reality' '2) IPv6 优先' '2) aes-128-gcm' '   1) 查看节点和订阅链接' '   8) 高级设置' '   9) 服务设置'; do
     grep -Fxq "$option" "$log"
 done
+if grep -Eq '启动服务|停止服务|重启服务|开关 HTTP 订阅|编辑配置并检查|生成中转机脚本|刷新公网 IP|指定代理使用的本机 IP|重装 sing-box' "$log"; then
+    echo '子菜单选项出现在主菜单' >&2
+    exit 1
+fi
 if grep -Eq '^[[:space:]]*[0-9]+\) .* [0-9]+\) ' "$log"; then
     echo '发现同一行包含多个选项' >&2
     exit 1
@@ -25,10 +29,17 @@ grep -Fq '@127.0.0.1:' /etc/pepino-fq/nodes.txt
 /usr/local/bin/sb > "$log" <<< $'2\n3\n::1\n3\n0\n0'
 grep -Fq '@[::1]:' /etc/pepino-fq/nodes.txt
 grep -q '#ss-HK01$' /etc/pepino-fq/nodes.txt
-TERM=xterm-256color script -qec /usr/local/bin/sb /dev/null > "$log" <<< $'18\n\n0'
+TERM=xterm-256color script -qec /usr/local/bin/sb /dev/null > "$log" <<< $'7\n\n0'
 grep -q '#ss$' /etc/pepino-fq/nodes.txt
 grep -Fq $'\033[1;32m● 运行中' "$log"
 grep -Fq $'\033[1;36m网络配置' "$log"
+systemctl is-active --quiet pepino-fq
+/usr/local/bin/sb > "$log" <<< $'8\n0\n9\n0\n9\n2\n9\n4\n0'
+grep -Fq '指定代理使用的本机 IP' "$log"
+grep -Fq '查看状态、版本和配置路径' "$log"
+grep -Fq '/etc/pepino-fq/config.json' "$log"
+[[ $(systemctl is-active pepino-fq) == inactive ]]
+/usr/local/bin/sb > "$log" <<< $'9\n1\n9\n3\n0'
 systemctl is-active --quiet pepino-fq
 /usr/local/bin/sb > "$log" <<< $'17\ny'
 [[ ! -e /etc/pepino-fq && ! -e /usr/local/bin/pepino-fq && ! -L /usr/local/bin/sb ]]

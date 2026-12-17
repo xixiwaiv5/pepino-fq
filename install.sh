@@ -165,7 +165,9 @@ choose_host() {
 }
 
 choose_strategy() {
-    ask_choice '代理出口' '请选择 [0]' \
+    echo '手机或电脑连上节点后，代理访问网站时优先用哪种 IP？'
+    echo '这不会改变客户端连接节点用的订阅地址。'
+    ask_choice '代理上网偏好' '请选择 [0]' \
         '1) IPv4 优先' \
         '2) IPv6 优先' \
         '3) 仅 IPv4' \
@@ -586,8 +588,9 @@ EOF
 
 system_menu() {
     getconf GNU_LIBC_VERSION >/dev/null 2>&1 || { fail "仅 glibc 支持 gai.conf，当前系统请用代理出口菜单。"; return 1; }
-    echo '影响使用 glibc 地址排序的应用，已运行的应用可能需重启。'
-    ask_choice '服务器地址优先级' '请选择 [回车取消]' \
+    echo '服务器自己下载文件、更新软件时，优先用哪种 IP？'
+    echo '仅影响遵循系统地址排序的程序，已运行的程序可能需要重启。'
+    ask_choice '服务器自身上网偏好' '请选择 [回车取消]' \
         '4) IPv4 优先' \
         '6) IPv6 优先' \
         '0) 恢复默认'
@@ -655,6 +658,8 @@ bind_source() {
 
 source_menu() {
     [[ $(strategy_info) != relay ]] || fail '请在出口机上设置。'
+    echo '同一台服务器有多个 IPv4 或多个 IPv6 时，可指定代理从哪个本机地址发出连接。'
+    echo '每种只有一个地址时，通常不用设置。'
     ask_choice '绑定代理出口源地址' '请选择 [回车取消]' \
         '4) IPv4' \
         '6) IPv6'
@@ -890,18 +895,23 @@ menu_action() {
                 2) [[ -s $DIR/kernel.before ]] || fail '没有保存的原值'; restore_bbr ;;
             esac ;;
         6) change_port ;;
-        7) toggle_subscription ;;
-        8) edit_config ;;
-        9) svc start ;;
-        10) svc stop ;;
-        11) restart_checked ;;
-        12) echo "$CFG"; "$BIN" version; svc status ;;
-        13) make_relay ;;
-        14) update_core ;;
-        15) refresh_ips ;;
-        16) source_menu ;;
+        7) rename_nodes ;;
+        8.1) toggle_subscription ;;
+        8.2) edit_config ;;
+        8.3) make_relay ;;
+        8.5) source_menu ;;
+        8.6)
+            echo "重新下载并安装 sing-box v$VERSION，保留配置并重启服务。"
+            echo '用于修复程序，不会自动查找最新版。'
+            if confirm '确定重装？'; then update_core; fi ;;
+        9.1) svc start ;;
+        9.2) svc stop ;;
+        9.3) restart_checked ;;
+        9.4)
+            echo "配置文件  $CFG"
+            "$BIN" version
+            svc status || [[ $? == 3 ]] ;;
         17) uninstall ;;
-        18) rename_nodes ;;
         *) echo '请输入菜单编号。' ;;
     esac
 }
@@ -912,35 +922,55 @@ menu_item() {
     printf '  %s%2d)%s %s\n' "$color" "$1" "$reset" "$2"
 }
 
+submenu() {
+    echo
+    case $1 in
+        8)
+            panel_rule '高级设置'
+            menu_item 1 '开关 HTTP 订阅'
+            menu_item 2 '编辑配置并检查'
+            menu_item 3 '生成中转机脚本'
+            menu_item 4 '刷新公网 IP'
+            menu_item 5 '指定代理使用的本机 IP'
+            menu_item 6 "重装 sing-box v$VERSION" ;;
+        9)
+            panel_rule '服务设置'
+            menu_item 1 '启动服务'
+            menu_item 2 '停止服务'
+            menu_item 3 '重启服务'
+            menu_item 4 '查看状态、版本和配置路径' ;;
+    esac
+    menu_item 0 '返回主菜单'
+    panel_rule
+    ask "  ${strong}请选择${reset} "
+}
+
 menu() {
     local choice rc
     while [[ -f $CFG ]]; do
         dashboard
         menu_item 1 '查看节点和订阅链接'
         menu_item 2 '更换订阅地址'
-        menu_item 3 '设置代理出口优先级'
-        menu_item 4 '设置服务器 IP 优先级'
+        menu_item 3 '代理上网优先用 IPv4 还是 IPv6'
+        menu_item 4 '服务器自身优先用 IPv4 还是 IPv6'
         menu_item 5 '启用或恢复 BBR + FQ'
         menu_item 6 '修改协议端口'
-        menu_item 7 '开关 HTTP 订阅'
-        menu_item 8 '编辑配置并检查'
-        menu_item 9 '启动服务'
-        menu_item 10 '停止服务'
-        menu_item 11 '重启服务'
-        menu_item 12 '查看状态和配置路径'
-        menu_item 13 '生成中转机脚本'
-        menu_item 14 "安装脚本指定内核 v$VERSION"
-        menu_item 15 '刷新公网 IP'
-        menu_item 16 '绑定代理出口源 IP'
+        menu_item 7 '修改节点名称'
+        menu_item 8 '高级设置'
+        menu_item 9 '服务设置'
         menu_item 17 '卸载'
-        menu_item 18 '修改节点名称'
         menu_item 0 '退出'
         panel_rule
         ask "  ${strong}请选择${reset} " || break
         choice=$REPLY
         case $choice in
             0) break ;;
-            15) refresh_ips; continue ;;
+            8|9)
+                submenu "$choice" || break
+                [[ -n $REPLY && $REPLY != 0 ]] || continue
+                choice="$choice.$REPLY"
+                # 公网地址需要留在主进程，供下一次面板渲染和地址选择使用。
+                if [[ $choice == 8.4 ]]; then refresh_ips; continue; fi ;;
         esac
         # 子进程内保留 errexit，单项操作失败不退出整个管理面板。
         set +e
