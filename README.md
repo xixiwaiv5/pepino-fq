@@ -14,10 +14,10 @@ code=$(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.githu
 
 启动时会显示脚本版本。首次安装会先补齐缺少的依赖，打印 `jq` 版本后再询问节点名称。已安装的服务器重新执行命令会更新管理脚本，保留原有端口和密码。可在 `sb → 8 → 7` 单独添加 SOCKS5。
 
-如遇 GitHub API 限流或下载缓存，可使用固定版本 **v0.2.0**。
+如遇 GitHub API 限流或下载缓存，可使用固定版本 **v0.2.1**。
 
 ```bash
-code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/9892acfd8dd0d535f439fcd2d5d28186f20a9e79/install.sh) && bash -c "$code"
+code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/680f25d789ea72bc5ae4df457cc68363fdab824d/install.sh) && bash -c "$code"
 ```
 
 适用于使用 systemd 的 Debian、Ubuntu、Fedora、RHEL 系发行版和使用 OpenRC 的 Alpine。Alpine 精简系统请先执行 `apk add bash curl ca-certificates`。安装时会调用系统包管理器，并下载 [sing-box v1.14.9](https://github.com/SagerNet/sing-box/releases/tag/v1.14.9)，按架构核对 SHA-256。支持 amd64、arm64、armv7、armv6、386 和 riscv64。
@@ -59,7 +59,7 @@ Hysteria2 和 TUIC 的分享链接使用 `insecure=1`，客户端会跳过证书
 
 ## 订阅与管理
 
-- **1** 查看分享链接。明文节点和 Base64 订阅保存在 `/etc/pepino-fq/nodes.txt`、`/etc/pepino-fq/sub.txt`，均含凭据。Base64 可以直接解码。
+- **1** 查看分享链接。每条链接上方有协议名和分隔线，复制时只选链接本身。分隔线仅在终端显示。明文节点和 Base64 订阅保存在 `/etc/pepino-fq/nodes.txt`、`/etc/pepino-fq/sub.txt`，均含凭据。Base64 可以直接解码。
 - **5** 启用系统 TCP BBR 和 FQ，检查内核支持、写入并回读，保存原值供恢复。使用 `/etc/sysctl.d/99-zz-pepino-fq.conf`。系统默认队列的修改可能要重启网卡或服务器才能作用于已有接口。容器可能没有权限。不会更换内核。
 - **6** 修改协议端口。通过 `sing-box check` 后才重启，启动失败自动回退。
 - **7** 修改节点名称。输入新名称或留空恢复协议名。改名后刷新客户端订阅或重新导入链接即可，无需重启服务。
