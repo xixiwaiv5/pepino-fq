@@ -13,7 +13,7 @@ CC=net.ipv4.tcp_congestion_control
 QDISC=net.core.default_qdisc
 SERVICE=pepino-fq
 SUB=pepino-fq-sub
-SCRIPT_VERSION=0.2.4
+SCRIPT_VERSION=0.3.0
 VERSION=1.14.9
 FIRST_PORT=8700
 V4='' V6=''
@@ -652,8 +652,9 @@ system_menu() {
 }
 
 kernel_pair() {
-    sysctl -q -w "$QDISC=$1" && sysctl -q -w "$CC=$2" &&
-        [[ $(sysctl -n "$QDISC") == "$1" && $(sysctl -n "$CC") == "$2" ]]
+    if [[ $(sysctl -n "$QDISC") != "$1" ]]; then sysctl -q -w "$QDISC=$1" || return 1; fi
+    if [[ $(sysctl -n "$CC") != "$2" ]]; then sysctl -q -w "$CC=$2" || return 1; fi
+    [[ $(sysctl -n "$QDISC") == "$1" && $(sysctl -n "$CC") == "$2" ]]
 }
 
 enable_bbr() {
@@ -665,14 +666,19 @@ enable_bbr() {
     available=$(sysctl -n net.ipv4.tcp_available_congestion_control) || return 1
     [[ " $available " == *' bbr '* ]] || { fail '内核未提供 BBR，未修改参数。'; return 1; }
     if [[ -e $SYS && ! -f $DIR/kernel.before ]]; then fail "已有 $SYS，未覆盖"; return 1; fi
-    mkdir -p "${SYS%/*}"
-    printf '%s = fq\n%s = bbr\n' "$QDISC" "$CC" > "$SYS.new"
-    chmod 644 "$SYS.new"
-    if [[ ! -s $DIR/kernel.before ]]; then printf '%s %s\n' "$oldq" "$oldcc" > "$DIR/kernel.before"; fi
+    mkdir -p "${SYS%/*}" || return 1
+    printf '%s = fq\n%s = bbr\n' "$QDISC" "$CC" > "$SYS.new" || return 1
+    chmod 644 "$SYS.new" || return 1
+    if [[ ! -s $DIR/kernel.before ]]; then
+        printf '%s %s\n' "$oldq" "$oldcc" > "$DIR/kernel.before" || return 1
+    fi
     if ! kernel_pair fq bbr || ! mv "$SYS.new" "$SYS"; then
-        kernel_pair "$oldq" "$oldcc" || echo '请检查内核参数是否已恢复。' >&2
         rm -f "$SYS.new"
-        [[ -e $SYS ]] || rm -f "$DIR/kernel.before"
+        if kernel_pair "$oldq" "$oldcc"; then
+            [[ -e $SYS ]] || rm -f "$DIR/kernel.before"
+        else
+            echo "未能恢复原值，已保留 $DIR/kernel.before。" >&2
+        fi
         fail "无法启用 BBR + FQ，请检查内核与容器权限。"
         return 1
     fi
@@ -682,8 +688,12 @@ enable_bbr() {
 restore_bbr() {
     local q cc
     read -r q cc < "$DIR/kernel.before"
-    kernel_pair "$q" "$cc" || return 1
+    if ! kernel_pair "$q" "$cc"; then
+        fail "无法恢复 TCP 参数，已保留 $DIR/kernel.before。请检查内核权限。"
+        return 1
+    fi
     rm -f "$SYS" "$DIR/kernel.before"
+    echo "已恢复 TCP 拥塞算法 $cc，默认队列 $q。"
 }
 
 strategy_info() {
@@ -959,7 +969,6 @@ update_core() {
 }
 
 uninstall() {
-    confirm "卸载 pepino-fq 并删除 $DIR 内的配置和密钥？" || return 0
     if [[ -f $DIR/kernel.before ]]; then restore_bbr; fi
     if [[ -n $(system_family) ]]; then set_system 0; fi
     if [[ -e $DIR/sub.port ]]; then remove_service "$SUB"; fi
@@ -969,6 +978,29 @@ uninstall() {
     rm -rf -- /etc/pepino-fq
     echo '已卸载 pepino-fq。'
 }
+
+run_common_script() (
+    local url script
+    case $1 in
+        1) url='https://run.NodeQuality.com' ;;
+        2) url='https://raw.githubusercontent.com/ibsgss/TcpQuality/main/runTcpQuality.sh' ;;
+        3) url='https://gitlab.com/spiritysdx/za/-/raw/main/ecs.sh' ;;
+        *) return 1 ;;
+    esac
+    script=$(mktemp "$DIR/test.XXXXXX") || return 1
+    trap 'rm -f -- "$script"' EXIT
+    # 下载完成后再运行，保留终端输入给测试脚本。
+    if ! curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 \
+        --max-time 90 --retry 2 -o "$script" "$url"; then
+        fail "下载失败，未执行脚本。来源 $url"
+        return 1
+    fi
+    if [[ ! -s $script ]] || ! bash -n "$script"; then
+        fail '下载内容为空或 Bash 语法检查失败，未执行脚本。'
+        return 1
+    fi
+    bash "$script"
+)
 
 menu_action() {
     case $1 in
@@ -1006,14 +1038,14 @@ menu_action() {
             echo "配置文件  $CFG"
             "$BIN" version
             svc status || [[ $? == 3 ]] ;;
-        17) uninstall ;;
+        11) uninstall ;;
         *) echo '请输入菜单编号。' ;;
     esac
 }
 
 menu_item() {
     local color=$accent
-    if [[ $1 == 17 ]]; then color=$bad; fi
+    if [[ $1 == 11 ]]; then color=$bad; fi
     printf '  %s%2d)%s %s\n' "$color" "$1" "$reset" "$2"
 }
 
@@ -1035,6 +1067,12 @@ submenu() {
             menu_item 2 '停止服务'
             menu_item 3 '重启服务'
             menu_item 4 '查看状态、版本和配置路径' ;;
+        10)
+            panel_title '常用脚本'
+            echo '  选择后退出菜单，以 root 运行第三方脚本。'
+            menu_item 1 'NQ 测试'
+            menu_item 2 'TQ 测试'
+            menu_item 3 '融合怪测试' ;;
     esac
     menu_item 0 '返回主菜单'
     ask "  ${strong}请选择${reset} "
@@ -1053,15 +1091,22 @@ menu() {
         menu_item 7 '修改节点名称'
         menu_item 8 '高级设置'
         menu_item 9 '服务设置'
-        menu_item 17 '卸载'
+        menu_item 10 '常用脚本'
+        menu_item 11 '卸载（立即删除配置和密钥）'
         menu_item 0 '退出'
         ask "  ${strong}请选择${reset} " || break
         choice=$REPLY
         case $choice in
             0) break ;;
-            8|9)
+            8|9|10)
                 submenu "$choice" || break
                 [[ -n $REPLY && $REPLY != 0 ]] || continue
+                if [[ $choice == 10 ]]; then
+                    case $REPLY in
+                        1|2|3) run_common_script "$REPLY"; return ;;
+                        *) echo '请输入 1、2、3 或 0。' >&2; continue ;;
+                    esac
+                fi
                 choice="$choice.$REPLY"
                 # 公网地址需要留在主进程，供下一次面板渲染和地址选择使用。
                 if [[ $choice == 8.4 ]]; then refresh_ips; continue; fi ;;
@@ -1119,6 +1164,9 @@ main() {
     write_service "$SERVICE" "$BIN" "run -c $CFG"
     restart_checked || fail '启动失败，请查看服务日志，修复后可重新运行安装。'
     mv "$DIR/installing" "$DIR/installed"
+    if ! enable_bbr; then
+        echo '自动启用 BBR + FQ 未成功，服务已安装。可在菜单 5 重试。' >&2
+    fi
     echo '部署完成。使用 pepino-fq 打开面板，请在防火墙和安全组放行所选端口。'
     if [[ /usr/local/bin/sb -ef $CLI ]]; then echo '快捷命令  sb'; fi
     show_links

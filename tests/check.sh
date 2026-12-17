@@ -151,6 +151,29 @@ enable_bbr
 [[ $mock_queue == fq && $mock_cc == bbr && -s $SYS ]]
 restore_bbr
 [[ $mock_queue == fq_codel && $mock_cc == cubic && ! -e $SYS ]]
+(
+    # 用本地替身验证 URL、交互输入和执行完成后退出菜单的行为。
+    curl() {
+        while [[ $1 != -o ]]; do shift; done
+        printf '%s\n' "$3" > "$DIR/url"
+        printf '%s\n' 'read -r value' 'echo "mock-$value"' > "$2"
+    }
+    for choice in 1 2 3; do
+        menu <<< $'10\n'"$choice"$'\ninput\n0' > "$DIR/menu"
+        grep -Fxq 'mock-input' "$DIR/menu"
+        [[ $(grep -c '管理菜单' "$DIR/menu") == 1 ]]
+        case $choice in
+            1) grep -Fxq 'https://run.NodeQuality.com' "$DIR/url" ;;
+            2) grep -Fxq 'https://raw.githubusercontent.com/ibsgss/TcpQuality/main/runTcpQuality.sh' "$DIR/url" ;;
+            3) grep -Fxq 'https://gitlab.com/spiritysdx/za/-/raw/main/ecs.sh' "$DIR/url" ;;
+        esac
+    done
+    menu <<< $'10\n0\n0' > "$DIR/menu"
+    [[ $(grep -c '管理菜单' "$DIR/menu") == 2 ]]
+    curl() { return 22; }
+    if run_common_script 1; then exit 1; fi
+    if compgen -G "$DIR/test.??????" >/dev/null; then exit 1; fi
+)
 policy prefer_ipv6 < "$CFG" > "$DIR/test.json"
 mv "$DIR/test.json" "$CFG"
 COLUMNS=80 dashboard > "$DIR/status"
