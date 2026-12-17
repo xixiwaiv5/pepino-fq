@@ -13,7 +13,7 @@ CC=net.ipv4.tcp_congestion_control
 QDISC=net.core.default_qdisc
 SERVICE=pepino-fq
 SUB=pepino-fq-sub
-SCRIPT_VERSION=0.4.3
+SCRIPT_VERSION=0.4.4
 VERSION=1.14.9
 FIRST_PORT=8700
 V4='' V6=''
@@ -1112,16 +1112,20 @@ uninstall() {
 }
 
 run_common_script() (
-    local url script
+    local url tmp script
     case $1 in
         1) url='https://run.NodeQuality.com' ;;
         2) url='https://raw.githubusercontent.com/ibsgss/TcpQuality/main/runTcpQuality.sh' ;;
         3) url='https://gitlab.com/spiritysdx/za/-/raw/main/ecs.sh' ;;
         4) url='https://raw.githubusercontent.com/Kylin010/tcpfit/main/tcpfit.sh' ;;
+        5) url='https://www.moerats.com/usr/shell/swap.sh' ;;
+        6) url='https://kejilion.pro/kejilion.sh' ;;
         *) return 1 ;;
     esac
-    script=$(mktemp "$DIR/test.XXXXXX") || return 1
-    trap 'rm -f -- "$script"' EXIT
+    tmp=$(mktemp -d "$DIR/test.XXXXXX") || return 1
+    trap 'rm -rf -- "$tmp"' EXIT
+    script=$tmp/run.sh
+    if [[ $1 == 6 ]]; then script=$tmp/kejilion.sh; fi
     # 下载完成后再运行，保留终端输入给测试脚本。
     if ! curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 \
         --max-time 90 --retry 2 -o "$script" "$url"; then
@@ -1132,7 +1136,14 @@ run_common_script() (
         fail '下载内容为空或 Bash 语法检查失败，未执行脚本。'
         return 1
     fi
-    bash "$script"
+    if [[ $1 == 6 ]]; then
+        # 科技 Lion 从当前目录复制 ./kejilion.sh 来安装快捷命令 k。
+        chmod 755 "$script" || return 1
+        (cd "$tmp" && bash ./kejilion.sh)
+    else
+        if [[ $1 == 5 ]]; then echo 'Swap 大小按 MB 输入，例如 1024 表示 1 GB。'; fi
+        bash "$script"
+    fi
 )
 
 menu_action() {
@@ -1207,7 +1218,9 @@ submenu() {
             menu_item 1 'NQ 测试'
             menu_item 2 'TQ 测试'
             menu_item 3 '融合怪测试'
-            menu_item 4 'TCPFit 网络调优' ;;
+            menu_item 4 'TCPFit 网络调优'
+            menu_item 5 'Swap 虚拟内存配置（单位 MB）'
+            menu_item 6 '科技 Lion 面板（BBR3 + FQ）' ;;
     esac
     menu_item 0 '返回主菜单'
     ask "  ${strong}请选择${reset} "
@@ -1243,8 +1256,8 @@ menu() {
                 [[ -n $REPLY && $REPLY != 0 ]] || continue
                 if [[ $choice == 10 ]]; then
                     case $REPLY in
-                        1|2|3|4) run_common_script "$REPLY"; return ;;
-                        *) echo '请输入 1、2、3、4 或 0。' >&2; continue ;;
+                        [1-6]) run_common_script "$REPLY"; return ;;
+                        *) echo '请输入 1 至 6 或 0。' >&2; continue ;;
                     esac
                 fi
                 choice="$choice.$REPLY"
