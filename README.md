@@ -3,7 +3,7 @@
 <p align="center">面向小内存 Linux VPS 的 sing-box 部署脚本，支持六种协议、双栈出口和 BBR + FQ。</p>
 
 <p align="center">
-  <a href="./install.sh">脚本 v0.4.0</a> ·
+  <a href="./install.sh">脚本 v0.4.1</a> ·
   <a href="https://github.com/SagerNet/sing-box/releases/tag/v1.14.9">sing-box v1.14.9</a> ·
   <a href="https://github.com/xixiwaiv5/pepino-fq/actions/workflows/check.yml">Linux 测试</a>
 </p>
@@ -36,10 +36,10 @@ code=$(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.githu
 | OpenRC | Alpine，精简系统先执行 `apk add bash curl ca-certificates` |
 | CPU | amd64、arm64、armv7、armv6、386、riscv64 |
 
-脚本会补装缺少的依赖，下载对应架构的 sing-box 并校验 SHA-256。遇到 GitHub API 限流或下载缓存时，可使用固定版本 **v0.4.0**。
+脚本会补装缺少的依赖，下载对应架构的 sing-box 并校验 SHA-256。遇到 GitHub API 限流或下载缓存时，可使用固定版本 **v0.4.1**。
 
 ```bash
-code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/afe86b3faba2fb4467d078f21366c276c7cd2874/install.sh) && bash -c "$code"
+code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/04fbbd18dedd7a361dab2a64164f3ce461e981af/install.sh) && bash -c "$code"
 ```
 
 </details>
@@ -86,10 +86,10 @@ code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/afe86b3f
 | 5 | BBR + FQ | `1` 启用 · `2` 恢复原值 |
 | 6 | 协议端口 | 选择协议并修改端口 |
 | 7 | 节点名称 | 输入新名称，留空恢复协议名 |
-| 8 | [高级设置](#高级设置) | 管理 HTTP 订阅、中转、SOCKS5 等 |
+| 8 | [代理出口检测](#代理出口检测) | 输入域名，查看连接使用的 IP 版本、本机源 IP 和目标 IP |
 | 9 | 服务设置 | `1` 启动 · `2` 停止 · `3` 重启 · `4` 查看状态、版本和配置路径 |
 | 10 | 常用脚本 | `1` [NQ](https://run.NodeQuality.com) · `2` [TQ](https://raw.githubusercontent.com/ibsgss/TcpQuality/main/runTcpQuality.sh) · `3` [融合怪](https://gitlab.com/spiritysdx/za/-/raw/main/ecs.sh) |
-| 11 | [代理出口检测](#代理出口检测) | 输入域名，查看连接使用的 IP 版本、本机源 IP 和目标 IP |
+| 11 | [高级设置](#高级设置) | 管理 HTTP 订阅、中转、SOCKS5 等 |
 | 12 | **卸载** | **立即删除配置、密钥、服务和程序，无二次确认** |
 | 0 | 返回或退出 | 子菜单返回上一级，主菜单退出 |
 
@@ -121,14 +121,14 @@ code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/afe86b3f
 
 - 脚本通过 `api64.ipify.org` 探测公网 IP，备用服务为 `icanhazip.com`。使用 NAT 或端口映射时，请核对客户端能访问的地址。
 - 面板按出口偏好排列 IP，优先显示绑定地址。未绑定时显示探测到的公网 IP。NAT 或双栈回退可能使网站看到不同的地址。
-- 同一台服务器有多个 IPv4 或 IPv6 时，可用 `8 → 5` 指定本机源地址。输入 `0` 解除绑定。
+- 同一台服务器有多个 IPv4 或 IPv6 时，可用 `11 → 5` 指定本机源地址。输入 `0` 解除绑定。
 - 菜单 `4` 通过 `/etc/gai.conf` 设置地址顺序。检测到已有自定义 `precedence` 规则时会停止修改。Alpine 的 musl 不支持此项。
 
 </details>
 
 ## 代理出口检测
 
-> **旧版 v0.3.1 的第 11 项会直接卸载。** 请先[更新脚本](#安装与更新)，确认菜单显示 `11) 代理出口检测` 再选择。
+在主菜单选择 `8) 代理出口检测`。
 
 输入域名，例如 `www.google.com`，无需填写 `https://` 或路径。可以连续检测多个域名，直接回车返回主菜单。
 
@@ -148,15 +148,17 @@ code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/afe86b3f
 
 ## 高级设置
 
+> **旧版 v0.3.1 的第 11 项会直接卸载。** 请先[更新脚本](#安装与更新)，确认菜单显示 `11) 高级设置` 再选择。
+
 | 路径 | 功能 | 使用说明 |
 | --- | --- | --- |
-| `8 → 1` | HTTP 订阅 | 默认关闭。按需安装 Python 3，关闭后再开启会更换链接 |
-| `8 → 2` | 编辑配置 | 保存后执行 `sing-box check`，服务启动失败时自动回退 |
-| `8 → 3` | 生成中转脚本 | 需要已部署 Shadowsocks，生成 `relay.sh` |
-| `8 → 4` | 刷新公网 IP | 重新探测地址，保留当前订阅地址 |
-| `8 → 5` | 绑定出口 IP | 指定代理使用的本机网卡地址 |
-| `8 → 6` | 重装 sing-box | 安装脚本指定的版本，保留配置并重启服务 |
-| `8 → 7` | 添加或移除 SOCKS5 | 同步刷新订阅并重启服务。再次添加会生成新密码 |
+| `11 → 1` | HTTP 订阅 | 默认关闭。按需安装 Python 3，关闭后再开启会更换链接 |
+| `11 → 2` | 编辑配置 | 保存后执行 `sing-box check`，服务启动失败时自动回退 |
+| `11 → 3` | 生成中转脚本 | 需要已部署 Shadowsocks，生成 `relay.sh` |
+| `11 → 4` | 刷新公网 IP | 重新探测地址，保留当前订阅地址 |
+| `11 → 5` | 绑定出口 IP | 指定代理使用的本机网卡地址 |
+| `11 → 6` | 重装 sing-box | 安装脚本指定的版本，保留配置并重启服务 |
+| `11 → 7` | 添加或移除 SOCKS5 | 同步刷新订阅并重启服务。再次添加会生成新密码 |
 
 <details>
 <summary>订阅、中转和文件位置</summary>
