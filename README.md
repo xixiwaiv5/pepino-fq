@@ -14,10 +14,10 @@ code=$(curl -fsSL -H 'Accept: application/vnd.github.raw+json' https://api.githu
 
 启动时会显示脚本版本。首次安装会先补齐缺少的依赖，打印 `jq` 版本后再询问节点名称。已安装的服务器重新执行命令会更新管理脚本，保留原有端口和密码。可在 `sb → 8 → 7` 单独添加 SOCKS5。
 
-如遇 GitHub API 限流或下载缓存，可使用固定版本 **v0.2.4**。
+如遇 GitHub API 限流或下载缓存，可使用固定版本 **v0.3.0**。
 
 ```bash
-code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/79950d1f9713a113b3e3bf1182736f0ff28f869b/install.sh) && bash -c "$code"
+code=$(curl -fsSL https://raw.githubusercontent.com/xixiwaiv5/pepino-fq/f97f6f5f3b28ce33f60d81b38183a3df92846f21/install.sh) && bash -c "$code"
 ```
 
 适用于使用 systemd 的 Debian、Ubuntu、Fedora、RHEL 系发行版和使用 OpenRC 的 Alpine。Alpine 精简系统请先执行 `apk add bash curl ca-certificates`。安装时会调用系统包管理器，并下载 [sing-box v1.14.9](https://github.com/SagerNet/sing-box/releases/tag/v1.14.9)，按架构核对 SHA-256。支持 amd64、arm64、armv7、armv6、386 和 riscv64。
@@ -60,12 +60,14 @@ Hysteria2 和 TUIC 的分享链接使用 `insecure=1`，客户端会跳过证书
 ## 订阅与管理
 
 - **1** 查看分享链接。每行一条链接，整组前后各用一行星号分隔，宽度随终端调整。明文节点和 Base64 订阅保存在 `/etc/pepino-fq/nodes.txt`、`/etc/pepino-fq/sub.txt`，均含凭据。Base64 可以直接解码。
-- **5** 启用系统 TCP BBR 和 FQ，检查内核支持、写入并回读，保存原值供恢复。使用 `/etc/sysctl.d/99-zz-pepino-fq.conf`。系统默认队列的修改可能要重启网卡或服务器才能作用于已有接口。容器可能没有权限。不会更换内核。
+- **5** 启用系统 TCP BBR 和 FQ，或恢复原值。首次安装成功后自动尝试启用，更新脚本或打开菜单不会重设参数。系统不支持或容器权限不足时会提示，仍可使用代理服务。设置写入 `/etc/sysctl.d/99-zz-pepino-fq.conf`。已有接口可能要重启网卡或服务器才会采用默认队列。
 - **6** 修改协议端口。通过 `sing-box check` 后才重启，启动失败自动回退。
 - **7** 修改节点名称。输入新名称或留空恢复协议名。改名后刷新客户端订阅或重新导入链接即可，无需重启服务。
 - **8** 进入高级设置。日常使用可以保留默认设置。
 - **9** 进入服务设置。选 **1** 启动、**2** 停止、**3** 重启、**4** 查看状态、版本和配置路径。主服务名为 `pepino-fq`，订阅服务为 `pepino-fq-sub`，独立管理。
-- **17** 确认后卸载并清理本脚本的文件。**0** 在子菜单返回主菜单，在主菜单退出。
+- **10** 常用脚本。选 **1** [NQ 测试](https://run.NodeQuality.com)、**2** [TQ 测试](https://raw.githubusercontent.com/ibsgss/TcpQuality/main/runTcpQuality.sh)、**3** [融合怪测试](https://gitlab.com/spiritysdx/za/-/raw/main/ecs.sh)。选定后离开管理菜单，通过 HTTPS 下载并以 root 运行第三方脚本，结束后回到终端。脚本由第三方维护，可能消耗大量流量，请确认信任来源后再选。
+- **11** **立即卸载，无二次确认。** 删除本脚本的配置、密钥、服务和程序。若有备份，会先恢复首次启用 BBR + FQ 前的 TCP 拥塞算法和默认队列。原来已是 `bbr + fq` 的服务器卸载后仍为 `bbr + fq`。
+- **0** 在子菜单返回主菜单，在主菜单退出。
 
 ### 高级设置
 
