@@ -13,7 +13,7 @@ CC=net.ipv4.tcp_congestion_control
 QDISC=net.core.default_qdisc
 SERVICE=pepino-fq
 SUB=pepino-fq-sub
-SCRIPT_VERSION=0.2.2
+SCRIPT_VERSION=0.2.3
 VERSION=1.14.9
 FIRST_PORT=8700
 V4='' V6=''
@@ -427,14 +427,13 @@ rename_nodes() {
 }
 
 show_links() {
-    panel_style
-    panel_rule
+    echo '****'
     cat "$DIR/nodes.txt"
     echo "Base64 订阅文件  $DIR/sub.txt"
     if [[ -s $DIR/sub.port ]]; then
         printf 'HTTP 订阅  http://%s:%s/%s\n' "$(uri_host "$(<"$DIR/host")")" "$(<"$DIR/sub.port")" "$(<"$DIR/token")"
     fi
-    panel_rule
+    echo '****'
 }
 
 svc() {
@@ -752,15 +751,8 @@ panel_style() {
     panel_width=$((cols - 4))
 }
 
-panel_rule() {
-    local width=$panel_width line
-    printf '  '
-    if [[ -n ${1:-} ]]; then
-        printf '%s%s%s  ' "$accent" "$1" "$reset"
-        width=$((width - 10))
-    fi
-    printf -v line '%*s' "$width" ''
-    printf '%s%s%s\n' "$muted" "${line// /─}" "$reset"
+panel_title() {
+    printf '  ***%s%s%s***\n' "$accent" "$1" "$reset"
 }
 
 panel_value() {
@@ -833,9 +825,8 @@ dashboard() {
     esac
     printf '\n  %spepino-fq%s  /  sing-box%*s%s● %s%s\n' \
         "$accent" "$reset" "$((panel_width - 30))" '' "$state_color" "$state" "$reset"
-    panel_rule
     protocol_table
-    panel_rule '网络配置'
+    panel_title '网络配置'
     case $strategy in
         prefer_ipv4|ipv4_only) preferred=${bound4:-$V4} ;;
         prefer_ipv6|ipv6_only) preferred=${bound6:-$V6} ;;
@@ -857,12 +848,12 @@ dashboard() {
     else
         panel_value 'HTTP 订阅   ' '关闭' "$muted"
     fi
-    panel_rule '系统参数'
+    panel_title '系统参数'
     cc=$(sysctl -n "$CC" 2>/dev/null || echo 未知)
     queue=$(sysctl -n "$QDISC" 2>/dev/null || echo 未知)
     panel_value 'TCP 拥塞算法' "$cc" "$gold"
     panel_value '默认队列    ' "$queue" "$gold"
-    panel_rule '管理菜单'
+    panel_title '管理菜单'
 }
 
 configured_ports() {
@@ -1024,7 +1015,7 @@ submenu() {
     echo
     case $1 in
         8)
-            panel_rule '高级设置'
+            panel_title '高级设置'
             menu_item 1 '开关 HTTP 订阅'
             menu_item 2 '编辑配置并检查'
             menu_item 3 '生成中转机脚本'
@@ -1033,14 +1024,13 @@ submenu() {
             menu_item 6 "重装 sing-box v$VERSION"
             menu_item 7 '添加或移除 SOCKS5' ;;
         9)
-            panel_rule '服务设置'
+            panel_title '服务设置'
             menu_item 1 '启动服务'
             menu_item 2 '停止服务'
             menu_item 3 '重启服务'
             menu_item 4 '查看状态、版本和配置路径' ;;
     esac
     menu_item 0 '返回主菜单'
-    panel_rule
     ask "  ${strong}请选择${reset} "
 }
 
@@ -1059,7 +1049,6 @@ menu() {
         menu_item 9 '服务设置'
         menu_item 17 '卸载'
         menu_item 0 '退出'
-        panel_rule
         ask "  ${strong}请选择${reset} " || break
         choice=$REPLY
         case $choice in
