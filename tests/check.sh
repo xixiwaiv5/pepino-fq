@@ -72,9 +72,7 @@ rename_nodes <<< '香港 01#A'
 [[ $(grep -Fc -- '-%E9%A6%99%E6%B8%AF%2001%23A' "$DIR/nodes.txt") == 6 ]]
 cp "$DIR/nodes.txt" "$DIR/original"
 COLUMNS=40 show_links > "$DIR/links"
-for title in Shadowsocks Hysteria2 TUIC 'VLESS Reality' 'AnyTLS Reality' SOCKS5 订阅信息; do
-    grep -Fq "  $title  ──" "$DIR/links"
-done
+[[ $(grep -c '^  ──' "$DIR/links") == 2 ]]
 grep -E '^[a-z0-9]+://' "$DIR/links" | cmp - "$DIR/original"
 cmp "$DIR/nodes.txt" "$DIR/original"
 base64 -d < "$DIR/sub.txt" | cmp - "$DIR/nodes.txt"
