@@ -12,3 +12,5 @@ jobs:
           persist-credentials: false
       - run: bash -n install.sh && shellcheck -x -S warning install.sh tests/*.sh
       - run: bash tests/check.sh --download
+      - name: Check install, sb and uninstall on the disposable runner
+        run: sudo env RUNNER_TEST=ubuntu bash tests/install.sh

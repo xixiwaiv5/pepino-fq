@@ -37,6 +37,10 @@ packages() {
 
 dependencies() {
     local deps=(ca-certificates jq openssl tar gzip)
+    if command -v curl jq openssl tar gzip ss ip sysctl sha256sum >/dev/null &&
+        [[ -s /etc/ssl/certs/ca-certificates.crt || -s /etc/pki/tls/certs/ca-bundle.crt ]]; then
+        return 0
+    fi
     command -v curl >/dev/null || deps+=(curl)
     if command -v apk >/dev/null; then
         deps+=(iproute2 procps-ng)
