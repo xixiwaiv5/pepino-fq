@@ -113,10 +113,37 @@ restore_bbr
 [[ $mock_queue == fq_codel && $mock_cc == cubic && ! -e $SYS ]]
 policy prefer_ipv6 < "$CFG" > "$DIR/test.json"
 mv "$DIR/test.json" "$CFG"
-dashboard > "$DIR/status"
+COLUMNS=80 dashboard > "$DIR/status"
 grep -q '34567' "$DIR/status"
 grep -q 'cubic' "$DIR/status"
+grep -q '● 运行中' "$DIR/status"
+if grep -q $'\033' "$DIR/status"; then exit 1; fi
 [[ $(grep -E '^  IPv' "$DIR/status" | head -1) == *"$V6"* ]]
+(
+    svc() { return 1; }
+    V6=2001:db8:2000:18b::a92c:dcd9
+    COLUMNS=40 dashboard > "$DIR/narrow"
+    grep -q '● 已停止' "$DIR/narrow"
+    grep -Fxq "  $V6" "$DIR/narrow"
+)
+python3 - "$DIR/status" "$DIR/narrow" <<'PY'
+import re, sys, unicodedata
+from pathlib import Path
+
+def width(text):
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+for path, limit in zip(sys.argv[1:], [80, 40]):
+    lines = Path(path).read_text(encoding="utf-8").splitlines()
+    rows = [re.match(r"^  (.+?) +([0-9]{5}) +(TCP/UDP|TCP|UDP)$", line) for line in lines]
+    positions = [(m.start(2), m.start(3)) for m in rows if m]
+    assert len(positions) == 5 and len(set(positions)) == 1
+    assert max(map(width, lines)) <= limit
+    for line in lines:
+        m = re.match(r"^  (代理出口|服务器偏好|IPv[46]|订阅地址|HTTP 订阅|TCP 拥塞算法|默认队列) +(?=\S)", line)
+        if m:
+            assert width(m.group()) == 16, line
+PY
 subscription_server
 python3 -m py_compile "$DIR/serve.py"
 if [[ ${1:-} == --download ]]; then

@@ -11,7 +11,7 @@ trap 'rm -f "$log"' EXIT
 bash -c "$(cat install.sh)" > "$log" 2>&1 <<< $'HK01\n3\n127.0.0.1\n1\n0\n1\n\n0'
 grep -Fq '请输入节点名称' "$log"
 grep -q '#ss-HK01$' /etc/pepino-fq/nodes.txt
-for option in '4) IPv4' '1) Shadowsocks' '5) AnyTLS Reality' '2) IPv6 优先' '2) aes-128-gcm' ' 1) 查看节点和订阅链接' '16) 绑定代理出口源 IP'; do
+for option in '4) IPv4' '1) Shadowsocks' '5) AnyTLS Reality' '2) IPv6 优先' '2) aes-128-gcm' '   1) 查看节点和订阅链接' '  16) 绑定代理出口源 IP'; do
     grep -Fxq "$option" "$log"
 done
 if grep -Eq '^[[:space:]]*[0-9]+\) .* [0-9]+\) ' "$log"; then
@@ -20,14 +20,15 @@ if grep -Eq '^[[:space:]]*[0-9]+\) .* [0-9]+\) ' "$log"; then
 fi
 systemctl is-active --quiet pepino-fq
 cmp install.sh /usr/local/bin/pepino-fq
-grep -Fq '代理出口  默认' "$log"
+grep -Eq '代理出口 +默认' "$log"
 grep -Fq '@127.0.0.1:' /etc/pepino-fq/nodes.txt
 /usr/local/bin/sb > "$log" <<< $'2\n3\n::1\n3\n0\n0'
 grep -Fq '@[::1]:' /etc/pepino-fq/nodes.txt
 grep -q '#ss-HK01$' /etc/pepino-fq/nodes.txt
-/usr/local/bin/sb > "$log" <<< $'18\n\n0'
+TERM=xterm-256color script -qec /usr/local/bin/sb /dev/null > "$log" <<< $'18\n\n0'
 grep -q '#ss$' /etc/pepino-fq/nodes.txt
-grep -Fq '代理出口  默认' "$log"
+grep -Fq $'\033[1;32m● 运行中' "$log"
+grep -Fq $'\033[1;36m网络配置' "$log"
 systemctl is-active --quiet pepino-fq
 /usr/local/bin/sb > "$log" <<< $'17\ny'
 [[ ! -e /etc/pepino-fq && ! -e /usr/local/bin/pepino-fq && ! -L /usr/local/bin/sb ]]

@@ -667,26 +667,90 @@ source_menu() {
     bind_source "$family" "$REPLY"
 }
 
+# 颜色只用于交互终端。重定向到文件时保留纯文本。
+panel_style() {
+    local cols=${COLUMNS:-}
+    accent='' strong='' muted='' good='' bad='' gold='' reset=''
+    if [[ -t 1 ]]; then
+        if [[ -z $cols ]]; then
+            cols=$(stty size 2>/dev/null || :)
+            cols=${cols##* }
+        fi
+        if [[ -z ${NO_COLOR:-} && ${TERM:-} != dumb ]]; then
+            accent=$'\033[1;36m' strong=$'\033[1m' muted=$'\033[90m'
+            good=$'\033[1;32m' bad=$'\033[1;31m' gold=$'\033[1;33m' reset=$'\033[0m'
+        fi
+    fi
+    [[ $cols =~ ^[1-9][0-9]{1,3}$ ]] || cols=62
+    if ((cols > 62)); then cols=62; fi
+    if ((cols < 36)); then cols=36; fi
+    panel_width=$((cols - 4))
+}
+
+panel_rule() {
+    local width=$panel_width line
+    printf '  '
+    if [[ -n ${1:-} ]]; then
+        # 分区标题均为四个汉字，另留两个空格。
+        printf '%s%s%s  ' "$accent" "$1" "$reset"
+        width=$((width - 10))
+    fi
+    printf -v line '%*s' "$width" ''
+    printf '%s%s%s\n' "$muted" "${line// /─}" "$reset"
+}
+
+panel_value() {
+    # 标签在调用处补齐至 12 个显示列，不对含汉字或 ANSI 转义的文本使用 %-Ns。
+    local indent=2
+    if [[ $2 =~ ^[A-Za-z0-9.:-]+$ ]] && (( ${#2} + 14 > panel_width )); then
+        # 窄屏给长地址单独一行，以便选中完整地址。
+        if [[ $1 != '            ' ]]; then printf '  %s%s%s\n' "$strong" "${1%%  *}" "$reset"; fi
+        if (( ${#2} > panel_width )); then indent=0; fi
+        printf '%*s' "$indent" ''
+    else
+        printf '  %s%s%s  ' "$strong" "$1" "$reset"
+    fi
+    printf '%s%s%s' "${3:-}" "$2" "$reset"
+    if [[ -n ${4:-} ]]; then printf '  %s%s%s' "$muted" "$4" "$reset"; fi
+    printf '\n'
+}
+
+protocol_table() {
+    local protocol port transport gap=8 name_width=20
+    if ((panel_width < 41)); then gap=3; name_width=16
+    elif ((panel_width >= 52)); then gap=12; name_width=24; fi
+    printf '  %s协议%*s 端口%*s传输方式%s\n' "$accent" "$((name_width - 4))" '' "$gap" '' "$reset"
+    while IFS=$'\t' read -r protocol port transport; do
+        printf '  %-*s%s%5s%s%*s%s\n' "$name_width" "$protocol" "$gold" "$port" "$reset" "$gap" '' "$transport"
+    done < <(jq -r '.inbounds[] | [
+        ({"shadowsocks":"Shadowsocks","tuic":"TUIC","hysteria2":"Hysteria2",
+          "vless":"VLESS Reality","anytls":"AnyTLS Reality"}[.type] // .type),
+        .listen_port,
+        (if .type=="shadowsocks" then "TCP/UDP" elif .type=="tuic" or .type=="hysteria2" then "UDP" else "TCP" end)
+    ] | @tsv' "$CFG")
+}
+
 ip_line() {
     local family=$1 addr=$2 policy=$3 suffix='' ip bound
     bound=$(jq -r --arg k "inet${family}_bind_address" '.outbounds[]|select(.tag=="direct")|.[$k] // empty' "$CFG")
     if [[ $policy == ipv4_only && $family == 6 || $policy == ipv6_only && $family == 4 ]]; then
-        suffix='（代理禁用）'
+        suffix='代理禁用'
     fi
     if [[ $bound ]]; then
-        printf '  IPv%s  %s（代理绑定）%s\n' "$family" "$bound" "$suffix"
-        if [[ $addr && $addr != "$bound" ]]; then printf '        %s（系统公网）\n' "$addr"; fi
+        panel_value "IPv$family        " "$bound" "$accent" "代理绑定${suffix:+ · $suffix}"
+        if [[ $addr && $addr != "$bound" ]]; then panel_value '            ' "$addr" '' '系统公网'; fi
     else
-        printf '  IPv%s  %s%s\n' "$family" "${addr:-公网未探测到}" "$suffix"
+        panel_value "IPv$family        " "${addr:-公网未探测到}" "$accent" "$suffix"
     fi
     while read -r ip; do
-        if [[ -n $ip && $ip != "$addr" && $ip != "$bound" ]]; then printf '        %s（网卡）\n' "$ip"; fi
+        if [[ -n $ip && $ip != "$addr" && $ip != "$bound" ]]; then panel_value '            ' "$ip" '' '网卡'; fi
     done < <(local_ips "$family")
 }
 
 dashboard() {
-    local state=停止 strategy label family syslabel first=4
-    if svc active; then state=运行中; fi
+    panel_style
+    local state=已停止 state_color=$bad strategy label family syslabel first=4 cc queue
+    if svc active; then state=运行中; state_color=$good; fi
     strategy=$(strategy_info)
     family=$(system_family)
     case $family in
@@ -701,22 +765,30 @@ dashboard() {
         relay) label='SS 中转（下列为本机地址）' ;;
         *) label='默认'; if [[ ! $family && -n $V6 && ! $V4 ]]; then first=6; fi ;;
     esac
-    printf '\n──── pepino-fq  ·  sing-box %s ────\n' "$state"
-    jq -r '.inbounds[] | "  " + ({"shadowsocks":"Shadowsocks","tuic":"TUIC",
-         "hysteria2":"Hysteria2","vless":"VLESS Reality","anytls":"AnyTLS Reality"}[.type] // .type)
-         + "  " + (.listen_port|tostring) + "  " +
-        (if .type=="shadowsocks" then "TCP/UDP" elif .type=="tuic" or .type=="hysteria2" then "UDP" else "TCP" end)' "$CFG"
-    printf '代理出口  %s    服务器  %s\n' "$label" "$syslabel"
+    printf '\n  %spepino-fq%s  /  sing-box%*s%s● %s%s\n' \
+        "$accent" "$reset" "$((panel_width - 30))" '' "$state_color" "$state" "$reset"
+    panel_rule
+    protocol_table
+    panel_rule '网络配置'
+    panel_value '代理出口    ' "$label"
+    panel_value '服务器偏好  ' "$syslabel"
     if [[ $first == 6 ]]; then
         ip_line 6 "$V6" "$strategy"; ip_line 4 "$V4" "$strategy"
     else
         ip_line 4 "$V4" "$strategy"; ip_line 6 "$V6" "$strategy"
     fi
-    printf '订阅地址  %s    HTTP  ' "$(<"$DIR/host")"
-    if [[ -s $DIR/sub.port ]] && svc active "$SUB"; then echo "$(<"$DIR/sub.port")"; else echo '关闭'; fi
-    printf 'TCP 拥塞算法  %s    默认队列  %s\n' \
-        "$(sysctl -n "$CC" 2>/dev/null || echo 未知)" "$(sysctl -n "$QDISC" 2>/dev/null || echo 未知)"
-    echo '──────────────────────────────────────'
+    panel_value '订阅地址    ' "$(<"$DIR/host")"
+    if [[ -s $DIR/sub.port ]] && svc active "$SUB"; then
+        panel_value 'HTTP 订阅   ' "已开启 · 端口 $(<"$DIR/sub.port")" "$good"
+    else
+        panel_value 'HTTP 订阅   ' '关闭' "$muted"
+    fi
+    panel_rule '系统参数'
+    cc=$(sysctl -n "$CC" 2>/dev/null || echo 未知)
+    queue=$(sysctl -n "$QDISC" 2>/dev/null || echo 未知)
+    panel_value 'TCP 拥塞算法' "$cc" "$gold"
+    panel_value '默认队列    ' "$queue" "$gold"
+    panel_rule '管理菜单'
 }
 
 change_port() {
@@ -834,32 +906,37 @@ menu_action() {
     esac
 }
 
+menu_item() {
+    local color=$accent
+    if [[ $1 == 17 ]]; then color=$bad; fi
+    printf '  %s%2d)%s %s\n' "$color" "$1" "$reset" "$2"
+}
+
 menu() {
     local choice rc
     while [[ -f $CFG ]]; do
         dashboard
-        cat <<EOF
- 1) 查看节点和订阅链接
- 2) 更换订阅地址
- 3) 设置代理出口优先级
- 4) 设置服务器 IP 优先级
- 5) 启用或恢复 BBR + FQ
- 6) 修改协议端口
- 7) 开关 HTTP 订阅
- 8) 编辑配置并检查
- 9) 启动服务
-10) 停止服务
-11) 重启服务
-12) 查看状态和配置路径
-13) 生成中转机脚本
-14) 安装脚本指定内核 v$VERSION
-15) 刷新公网 IP
-16) 绑定代理出口源 IP
-17) 卸载
-18) 修改节点名称
- 0) 退出
-EOF
-        ask '请选择 ' || break
+        menu_item 1 '查看节点和订阅链接'
+        menu_item 2 '更换订阅地址'
+        menu_item 3 '设置代理出口优先级'
+        menu_item 4 '设置服务器 IP 优先级'
+        menu_item 5 '启用或恢复 BBR + FQ'
+        menu_item 6 '修改协议端口'
+        menu_item 7 '开关 HTTP 订阅'
+        menu_item 8 '编辑配置并检查'
+        menu_item 9 '启动服务'
+        menu_item 10 '停止服务'
+        menu_item 11 '重启服务'
+        menu_item 12 '查看状态和配置路径'
+        menu_item 13 '生成中转机脚本'
+        menu_item 14 "安装脚本指定内核 v$VERSION"
+        menu_item 15 '刷新公网 IP'
+        menu_item 16 '绑定代理出口源 IP'
+        menu_item 17 '卸载'
+        menu_item 18 '修改节点名称'
+        menu_item 0 '退出'
+        panel_rule
+        ask "  ${strong}请选择${reset} " || break
         choice=$REPLY
         case $choice in
             0) break ;;
