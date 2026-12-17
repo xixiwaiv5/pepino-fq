@@ -169,11 +169,12 @@ policy() {
         .outbounds |= map(if .tag == "direct" and .type == "direct" then
             .domain_resolver = ({server:"local"} + (if $s=="" then {} else {strategy:$s} end))
             else . end) |
+        [.inbounds[].tag] as $tags |
         .route.rules = (
-            (if $s=="ipv4_only" then [{ip_version:6,action:"reject"}]
-             elif $s=="ipv6_only" then [{ip_version:4,action:"reject"}]
+            (if $s=="ipv4_only" then [{inbound:$tags,ip_version:6,action:"reject"}]
+             elif $s=="ipv6_only" then [{inbound:$tags,ip_version:4,action:"reject"}]
              else [] end) +
-            [.route.rules[]? | select((.action=="reject" and has("ip_version") and length==2) | not)]
+            [.route.rules[]? | select((.action=="reject" and .inbound==$tags and has("ip_version") and length==3) | not)]
         )'
 }
 
@@ -300,7 +301,10 @@ links() {
         ("security=reality&sni="+(.tls.server_name // "" | @uri)+"&fp=chrome&pbk="+$pub+
             "&sid="+(.tls.reality.short_id[0] // "")) as $reality |
         if .type=="shadowsocks" then
-            "ss://"+((.method+":"+.password)|@base64|gsub("\\+";"-")|gsub("/";"_")|sub("=+$";""))+"@"+$to+"#pepino-ss"
+            "ss://"+(if (.method|startswith("2022-")) then
+                (.method|@uri)+":"+(.password|@uri)
+            else ((.method+":"+.password)|@base64|gsub("\\+";"-")|gsub("/";"_")|sub("=+$";""))
+            end)+"@"+$to+"#pepino-ss"
         elif .type=="hysteria2" then
             "hysteria2://"+($user.password|@uri)+"@"+$to+"/?sni=www.bing.com&alpn=h3&insecure=1#pepino-hy2"
         elif .type=="tuic" then
@@ -578,15 +582,52 @@ strategy_info() {
         else [.outbounds[]|select(.tag=="direct")|.domain_resolver.strategy][0] // "auto" end' "$CFG"
 }
 
+local_ips() {
+    ip "-$1" -o addr show scope global 2>/dev/null |
+        awk '!/ tentative | dadfailed /{split($4,a,"/");print a[1]}' | sort -u
+}
+
+bind_source() {
+    local family=$1 addr=$2
+    [[ $family == 4 || $family == 6 ]] || return 1
+    if [[ $addr ]] && ! grep -Fxq -- "$addr" < <(local_ips "$family"); then
+        fail "只能绑定本机网卡已分配的地址。"
+        return 1
+    fi
+    jq --arg k "inet${family}_bind_address" --arg addr "$addr" '
+        .outbounds |= map(if .tag=="direct" and .type=="direct" then
+            if $addr=="" then del(.[$k]) else .[$k]=$addr end
+        else . end)' "$CFG" > "$DIR/next.json"
+    apply_config
+}
+
+source_menu() {
+    [[ $(strategy_info) != relay ]] || fail '请在出口机上设置。'
+    ask '绑定代理出口源地址  4) IPv4  6) IPv6 [取消] '
+    local family=$REPLY
+    [[ $family == 4 || $family == 6 ]] || return 0
+    local_ips "$family"
+    ask '输入上方完整 IP，输入 0 解除绑定 [取消] '
+    [[ $REPLY ]] || return 0
+    if [[ $REPLY == 0 ]]; then REPLY=''; fi
+    bind_source "$family" "$REPLY"
+}
+
 ip_line() {
-    local family=$1 addr=$2 policy=$3 suffix='' ip
+    local family=$1 addr=$2 policy=$3 suffix='' ip bound
+    bound=$(jq -r --arg k "inet${family}_bind_address" '.outbounds[]|select(.tag=="direct")|.[$k] // empty' "$CFG")
     if [[ $policy == ipv4_only && $family == 6 || $policy == ipv6_only && $family == 4 ]]; then
         suffix='（代理禁用）'
     fi
-    printf '  IPv%s  %s%s\n' "$family" "${addr:-公网未探测到}" "$suffix"
+    if [[ $bound ]]; then
+        printf '  IPv%s  %s（代理绑定）%s\n' "$family" "$bound" "$suffix"
+        if [[ $addr && $addr != "$bound" ]]; then printf '        %s（系统公网）\n' "$addr"; fi
+    else
+        printf '  IPv%s  %s%s\n' "$family" "${addr:-公网未探测到}" "$suffix"
+    fi
     while read -r ip; do
-        if [[ -n $ip && $ip != "$addr" ]]; then printf '        %s（网卡）\n' "$ip"; fi
-    done < <(ip "-$family" -o addr show scope global 2>/dev/null | awk '{split($4,a,"/");print a[1]}' | sort -u)
+        if [[ -n $ip && $ip != "$addr" && $ip != "$bound" ]]; then printf '        %s（网卡）\n' "$ip"; fi
+    done < <(local_ips "$family")
 }
 
 dashboard() {
@@ -663,10 +704,10 @@ EOF
 save_cli() {
     local src=${BASH_SOURCE[0]:-}
     mkdir -p /usr/local/bin
-    if [[ -f $src ]]; then
-        cp "$src" "$CLI.new"
-    elif [[ ${BASH_EXECUTION_STRING:-} == '#!/usr/bin/env bash'* ]]; then
+    if [[ ${BASH_EXECUTION_STRING:-} == '#!/usr/bin/env bash'* ]]; then
         printf '%s\n' "$BASH_EXECUTION_STRING" > "$CLI.new"
+    elif [[ -f $src ]]; then
+        cp "$src" "$CLI.new"
     else
         fail '请用 bash install.sh 或 README 中的命令运行。'
         return 1
@@ -730,7 +771,8 @@ menu_action() {
         13) make_relay ;;
         14) update_core ;;
         15) refresh_ips ;;
-        16) uninstall ;;
+        16) source_menu ;;
+        17) uninstall ;;
         *) echo '请输入菜单编号。' ;;
     esac
 }
@@ -747,7 +789,8 @@ menu() {
  9) 启动服务              10) 停止服务
 11) 重启服务              12) 查看状态和配置路径
 13) 生成中转机脚本        14) 安装脚本指定内核 v$VERSION
-15) 刷新公网 IP           16) 卸载
+15) 刷新公网 IP           16) 绑定代理出口源 IP
+17) 卸载
  0) 退出
 EOF
         ask '请选择 ' || break

@@ -47,6 +47,7 @@ for mode in prefer_ipv4 prefer_ipv6 ipv4_only ipv6_only ''; do
     mv "$DIR/test.json" "$CFG"
 done
 set_host "$V6"
+grep -Eq '^ss://2022-blake3-aes-128-gcm:.*%3D%3D@' "$DIR/nodes.txt"
 [[ $(grep -Fc "@[$V6]:" "$DIR/nodes.txt") == 5 ]]
 base64 -d < "$DIR/sub.txt" | cmp - "$DIR/nodes.txt"
 set_host "$V4"
@@ -60,6 +61,12 @@ jq -e '.route.final=="relay" and .outbounds[0].server_port==11001' "$DIR/next.js
 rm "$DIR/relay.json"
 
 restart_checked() { return 0; }
+ip() { echo '2: eth0 inet 192.0.2.21/24 scope global eth0'; }
+bind_source 4 192.0.2.21
+jq -e '.outbounds[0].inet4_bind_address=="192.0.2.21"' "$CFG"
+if bind_source 4 192.0.2.50; then exit 1; fi
+bind_source 4 ''
+jq -e '.outbounds[0].inet4_bind_address==null' "$CFG"
 change_port <<< $'1\n34567'
 grep -Fq "@$V4:34567" "$DIR/nodes.txt"
 cp "$CFG" "$DIR/before"
@@ -105,4 +112,8 @@ grep -q 'cubic' "$DIR/status"
 [[ $(grep -E '^  IPv' "$DIR/status" | head -1) == *"$V6"* ]]
 subscription_server
 python3 -m py_compile "$DIR/serve.py"
+if [[ ${1:-} == --download ]]; then
+    # 只在独立网络命名空间中启动服务，不对外开放任何端口。
+    sudo unshare --net bash tests/loopback.sh "$DIR" "$BIN"
+fi
 echo '检查通过。'
